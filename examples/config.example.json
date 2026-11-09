@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "local-memory": {
+      "command": "<absolute-path-to-python>",
+      "args": [
+        "-X",
+        "utf8",
+        "<absolute-path-to-mcp_server.py>",
+        "--db",
+        "<absolute-path-to-memory.sqlite3>",
+        "--actor",
+        "demo"
+      ]
+    }
+  }
+}

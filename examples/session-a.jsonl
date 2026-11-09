@@ -1,0 +1,4 @@
+{"type":"session","version":4,"id":"demo-session-a","agentPreset":"demo-private"}
+{"type":"user/message","seq":1,"time":"2026-01-10T09:00:00Z","data":{"message":{"id":"demo-a1","role":"user","content":[{"type":"text","text":"桌面实验约定：离线备份每周三检查一次，验收用语是青色风筝。"}]}}}
+{"type":"assistant/message","seq":2,"time":"2026-01-10T09:00:03Z","data":{"message":{"id":"demo-a2","role":"assistant","content":"收到。每周三查看备份是否可以恢复。"}}}
+{"type":"tool/result","seq":3,"data":{"content":"这是工具输出哨兵，不应被导入。"}}

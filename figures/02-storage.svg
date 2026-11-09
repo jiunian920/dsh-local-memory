@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 423" width="1120" height="423" role="img" aria-labelledby="title description">
+<title id="title">02  证据、索引和快照</title><desc id="description">稳定来源身份进入 messages，证据事件与检索索引同时更新，备份读取一致快照。</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" viewBox="0 0 8 8"><path d="M0 0L8 4L0 8Z" fill="#55718c"/></marker></defs>
+<rect width="1120" height="423" rx="20" fill="#f5f8fd"/><rect width="1120" height="103" rx="20" fill="#172c46"/><path d="M0 80H1120V103H0Z" fill="#172c46"/>
+<g font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, sans-serif">
+<text x="34" y="45" font-size="29" font-weight="700" fill="#ffffff">02  证据、索引和快照</text>
+<text x="35" y="75" font-size="16" fill="#c7d9f0">一次写入只在事务提交后可见。派生层损坏时可从正文重建。</text>
+<text x="34" y="132" font-size="14" font-weight="700" fill="#426280">输入和写事务</text>
+<text x="404" y="132" font-size="14" font-weight="700" fill="#426280">证据主层</text>
+<text x="774" y="132" font-size="14" font-weight="700" fill="#426280">派生层和备份</text>
+<path d="M190 227V259" fill="none" stroke="#55718c" stroke-width="2"  marker-end="url(#arrow)"/>
+<path d="M346 289H372V187H399" fill="none" stroke="#55718c" stroke-width="2"  marker-end="url(#arrow)"/>
+<path d="M346 310H399" fill="none" stroke="#55718c" stroke-width="2"  marker-end="url(#arrow)"/>
+<path d="M716 187H769" fill="none" stroke="#55718c" stroke-width="2"  marker-end="url(#arrow)"/>
+<path d="M716 304H769" fill="none" stroke="#55718c" stroke-width="2"  marker-end="url(#arrow)"/>
+<path d="M692 227V247H752V284H769" fill="none" stroke="#55718c" stroke-width="2"  marker-end="url(#arrow)"/>
+<rect x="34" y="147" width="312" height="80" rx="12" fill="#eef5ff" stroke="#9ab8e8"/><text x="50" y="172" font-size="18" font-weight="700" fill="#1d4a88">规范化消息</text><text x="50" y="194" font-size="14" fill="#31475e">source + session + locator</text><text x="50" y="213" font-size="14" fill="#31475e">角色、时间、类型、正文</text>
+<rect x="34" y="264" width="312" height="80" rx="12" fill="#eef5ff" stroke="#9ab8e8"/><text x="50" y="289" font-size="18" font-weight="700" fill="#1d4a88">事务提交</text><text x="50" y="311" font-size="14" fill="#31475e">插入、修订或跳过重复项</text><text x="50" y="330" font-size="14" fill="#31475e">失败时回滚该批写入</text>
+<rect x="404" y="147" width="312" height="80" rx="12" fill="#e8faf4" stroke="#8bcbb7"/><text x="420" y="172" font-size="18" font-weight="700" fill="#1d6154">messages</text><text x="420" y="194" font-size="14" fill="#31475e">当前有效的归档正文</text><text x="420" y="213" font-size="14" fill="#31475e">原始来源与记录 ID 可追溯</text>
+<rect x="404" y="264" width="312" height="80" rx="12" fill="#e8faf4" stroke="#8bcbb7"/><text x="420" y="289" font-size="18" font-weight="700" fill="#1d6154">evidence_events</text><text x="420" y="311" font-size="14" fill="#31475e">追加写入和修订快照</text><text x="420" y="330" font-size="14" fill="#31475e">排序策略变更也可追踪</text>
+<rect x="774" y="147" width="312" height="80" rx="12" fill="#f2eeff" stroke="#bcadef"/><text x="790" y="172" font-size="18" font-weight="700" fill="#573895">FTS、摘录、分块、向量</text><text x="790" y="194" font-size="14" fill="#31475e">用正文重建索引</text><text x="790" y="213" font-size="14" fill="#31475e">向量绑定具体模型指纹</text>
+<rect x="774" y="264" width="312" height="80" rx="12" fill="#fff4e4" stroke="#dec091"/><text x="790" y="289" font-size="18" font-weight="700" fill="#82520e">SQLite 一致性快照</text><text x="790" y="311" font-size="14" fill="#31475e">JSONL 导出和哈希清单</text><text x="790" y="330" font-size="14" fill="#31475e">在独立目录恢复验收</text>
+<line x1="34" x2="1086" y1="371" y2="371" stroke="#c5d5e9"/>
+<text x="35" y="401" font-size="15" fill="#31475e">变更记录保留历史版本。展示去重、排序衰减和重建派生层都不删除归档正文。</text>
+</g></svg>

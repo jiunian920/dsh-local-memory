@@ -1,0 +1,136 @@
+
+"""Optional CPU embeddings with fixed public assets and reproducible IDs."""
+from contextlib import closing
+import hashlib
+import os
+from pathlib import Path
+import tempfile
+import urllib.request
+
+REPO = "Xenova/paraphrase-multilingual-MiniLM-L12-v2"
+REVISION = "2c4055b12046f11709e9df2c122e59ffbdc2f900"
+FILES = {
+    "onnx/model_quantized.onnx": "66fc00f5f29afcaff34092e1bdd20008ca3918265a82fb9695a551e510cc4ebc",
+    "tokenizer.json": "b60b6b43406a48bf3638526314f3d232d97058bc93472ff2de930d43686fa441",
+}
+MODEL_ID = f"{REPO}@{REVISION}:q8-mean-l2-256-le-f32-v1"
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def download(folder):
+    for name, expected in FILES.items():
+        target = folder / name
+        if target.is_file() and digest(target) == expected:
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        url = f"https://huggingface.co/{REPO}/resolve/{REVISION}/{name}"
+        with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as out:
+            temporary = Path(out.name)
+            try:
+                with closing(urllib.request.urlopen(url, timeout=120)) as response:
+                    while block := response.read(1024 * 1024):
+                        out.write(block)
+                out.close()
+                if digest(temporary) != expected:
+                    raise ValueError(f"SHA-256 mismatch for {name}")
+                os.replace(temporary, target)
+            finally:
+                out.close()
+                temporary.unlink(missing_ok=True)
+
+
+class Embedder:
+    def __init__(self, folder):
+        import numpy as np
+        import onnxruntime as ort
+        from tokenizers import Tokenizer
+
+        for name, expected in FILES.items():
+            if digest(folder / name) != expected:
+                raise ValueError(f"SHA-256 mismatch for {name}")
+        self.np = np
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 4
+        options.inter_op_num_threads = 1
+        self.session = ort.InferenceSession(str(folder / "onnx/model_quantized.onnx"),
+                                            sess_options=options, providers=["CPUExecutionProvider"])
+        self.tokenizer = Tokenizer.from_file(str(folder / "tokenizer.json"))
+        pad_id = self.tokenizer.token_to_id("<pad>")
+        if pad_id is None:
+            raise ValueError("expected a tokenizer with <pad>")
+        self.tokenizer.enable_truncation(max_length=256)
+        self.tokenizer.enable_padding(pad_id=pad_id, pad_token="<pad>")
+
+    def encode(self, texts):
+        np = self.np
+        tokens = self.tokenizer.encode_batch(texts)
+        arrays = {
+            "input_ids": np.asarray([t.ids for t in tokens], dtype=np.int64),
+            "attention_mask": np.asarray([t.attention_mask for t in tokens], dtype=np.int64),
+            "token_type_ids": np.asarray([t.type_ids for t in tokens], dtype=np.int64),
+        }
+        output = self.session.run(None, {x.name: arrays[x.name] for x in self.session.get_inputs()})[0]
+        if output.ndim == 3:
+            mask = arrays["attention_mask"][..., None]
+            output = (output * mask).sum(axis=1) / np.maximum(mask.sum(axis=1), 1)
+        if output.ndim != 2 or not np.isfinite(output).all():
+            raise ValueError("invalid embedding output")
+        return (output / np.maximum(np.linalg.norm(output, axis=1, keepdims=True), 1e-9)).astype("<f4")
+
+
+def index(db, folder):
+    from memory import writer
+
+    model = Embedder(folder)
+    with writer(db):
+        pending = db.execute(
+            "SELECT message_id,start,text,digest FROM chunks WHERE vector IS NULL OR model_id IS NOT ? "
+            "ORDER BY message_id,start", (MODEL_ID,)
+        ).fetchall()
+        cache = dict(db.execute("SELECT digest,vector FROM chunks WHERE model_id=? AND vector IS NOT NULL", (MODEL_ID,)))
+        for offset in range(0, len(pending), 24):
+            batch = pending[offset:offset + 24]
+            unknown = {r["digest"]: r["text"] for r in batch if r["digest"] not in cache}
+            if unknown:
+                cache.update((key, value.tobytes()) for key, value in zip(unknown, model.encode(list(unknown.values()))))
+            db.executemany(
+                "UPDATE chunks SET vector=?,model_id=? WHERE message_id=? AND start=?",
+                ((cache[r["digest"]], MODEL_ID, r["message_id"], r["start"]) for r in batch),
+            )
+    return {"indexed": len(pending), "model_id": MODEL_ID}
+
+
+def semantic(db, query, allowed, model):
+    np = model.np
+    vector = model.encode([query])[0]
+    rows = db.execute(
+        "SELECT c.message_id,c.start,c.text,c.vector FROM chunks c JOIN messages m ON m.id=c.message_id "
+        "WHERE c.model_id=? AND c.vector IS NOT NULL" + allowed + " ORDER BY c.message_id,c.start", (MODEL_ID,)
+    ).fetchall()
+    if not rows:
+        return []
+    matrix = np.vstack([np.frombuffer(r["vector"], dtype="<f4") for r in rows])
+    similarities = matrix @ vector
+    seen = set()
+    results = []
+    for i in np.argsort(-similarities, kind="stable"):
+        score = float(similarities[i])
+        if score < 0.25 or len(results) >= 80:
+            break
+        row = rows[i]
+        if row["message_id"] not in seen:
+            seen.add(row["message_id"])
+            results.append((row["message_id"], score, row["text"]))
+    return results
+
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Download and verify two public model files")
+    parser.add_argument("folder", type=Path)
+    download(parser.parse_args().folder)

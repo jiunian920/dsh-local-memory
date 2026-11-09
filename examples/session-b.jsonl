@@ -1,0 +1,3 @@
+{"type":"session","version":4,"id":"demo-session-b","agentPreset":"demo-private"}
+{"type":"user/message","seq":1,"time":"2026-01-12T09:00:00Z","data":{"message":{"id":"demo-b1","role":"user","content":"我新开了一个桌面对话，想验证以前的约定能否找回。"}}}
+{"type":"assistant/message","seq":2,"time":"2026-01-12T09:00:01Z","data":{"message":{"id":"demo-b2","role":"assistant","content":"我会先检索过往约定，再对照来源。"}}}

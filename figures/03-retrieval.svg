@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 423" width="1120" height="423" role="img" aria-labelledby="title description">
+<title id="title">03  从查询回到证据</title><desc id="description">查询并行走 FTS 和 ONNX，融合排序后回到同来源同会话的原文。</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" viewBox="0 0 8 8"><path d="M0 0L8 4L0 8Z" fill="#55718c"/></marker></defs>
+<rect width="1120" height="423" rx="20" fill="#f5f8fd"/><rect width="1120" height="103" rx="20" fill="#172c46"/><path d="M0 80H1120V103H0Z" fill="#172c46"/>
+<g font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, sans-serif">
+<text x="34" y="45" font-size="29" font-weight="700" fill="#ffffff">03  从查询回到证据</text>
+<text x="35" y="75" font-size="16" fill="#c7d9f0">全文召回可独立运行，语义召回可在本地 CPU 上开启。</text>
+<text x="34" y="132" font-size="14" font-weight="700" fill="#426280">查询与边界</text>
+<text x="404" y="132" font-size="14" font-weight="700" fill="#426280">召回与融合</text>
+<text x="774" y="132" font-size="14" font-weight="700" fill="#426280">回读与生成</text>
+<path d="M190 227V259" fill="none" stroke="#55718c" stroke-width="2"  marker-end="url(#arrow)"/>
+<path d="M346 304H370V187H399" fill="none" stroke="#55718c" stroke-width="2"  marker-end="url(#arrow)"/>
+<path d="M560 227V259" fill="none" stroke="#55718c" stroke-width="2"  marker-end="url(#arrow)"/>
+<path d="M716 304H741V187H769" fill="none" stroke="#55718c" stroke-width="2"  marker-end="url(#arrow)"/>
+<path d="M930 227V259" fill="none" stroke="#55718c" stroke-width="2"  marker-end="url(#arrow)"/>
+<rect x="34" y="147" width="312" height="80" rx="12" fill="#eef5ff" stroke="#9ab8e8"/><text x="50" y="172" font-size="18" font-weight="700" fill="#1d4a88">当前问题</text><text x="50" y="194" font-size="14" fill="#31475e">只提交必要的检索词</text><text x="50" y="213" font-size="14" fill="#31475e">写操作与检索进程分离</text>
+<rect x="34" y="264" width="312" height="80" rx="12" fill="#fff4e4" stroke="#dec091"/><text x="50" y="289" font-size="18" font-weight="700" fill="#82520e">宿主执行授权</text><text x="50" y="311" font-size="14" fill="#31475e">读取前固定身份和数据范围</text><text x="50" y="330" font-size="14" fill="#31475e">外部会话只绑定公开投影</text>
+<rect x="404" y="147" width="312" height="80" rx="12" fill="#e8faf4" stroke="#8bcbb7"/><text x="420" y="172" font-size="18" font-weight="700" fill="#1d6154">全文 + 可选语义</text><text x="420" y="194" font-size="14" fill="#31475e">FTS 三元组或短词 LIKE</text><text x="420" y="213" font-size="14" fill="#31475e">本地向量按模型版本匹配</text>
+<rect x="404" y="264" width="312" height="80" rx="12" fill="#e8faf4" stroke="#8bcbb7"/><text x="420" y="289" font-size="18" font-weight="700" fill="#1d6154">融合与排序</text><text x="420" y="311" font-size="14" fill="#31475e">RRF 按名次融合</text><text x="420" y="330" font-size="14" fill="#31475e">少量重要性及时间衰减</text>
+<rect x="774" y="147" width="312" height="80" rx="12" fill="#f2eeff" stroke="#bcadef"/><text x="790" y="172" font-size="18" font-weight="700" fill="#573895">按 ID 回读同一会话</text><text x="790" y="194" font-size="14" fill="#31475e">检查角色、原时间和证据类型</text><text x="790" y="213" font-size="14" fill="#31475e">限制邻近窗口和总字符</text>
+<rect x="774" y="264" width="312" height="80" rx="12" fill="#f2eeff" stroke="#bcadef"/><text x="790" y="289" font-size="18" font-weight="700" fill="#573895">回答当前问题</text><text x="790" y="311" font-size="14" fill="#31475e">引用必要证据，明确不确定性</text><text x="790" y="330" font-size="14" fill="#31475e">按当前会话权限选择披露</text>
+<line x1="34" x2="1086" y1="371" y2="371" stroke="#c5d5e9"/>
+<text x="35" y="401" font-size="15" fill="#31475e">语义相似度只帮助找材料。检索命中、过去发言和事实成立需要分别判断。</text>
+</g></svg>

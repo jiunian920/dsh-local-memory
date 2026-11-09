@@ -1,0 +1,17 @@
+
+# Merge this operation into the intended private profile. Replace the example paths.
+- insert:
+    - id: mcp-local-memory
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: memory
+        transport: stdio
+        command: '<absolute-path-to-python>'
+        args:
+          - '-X'
+          - 'utf8'
+          - '<absolute-path-to-mcp_server.py>'
+          - '--db'
+          - '<absolute-path-to-memory.sqlite3>'
+          - '--actor'
+          - 'demo'

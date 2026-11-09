@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 423" width="1120" height="423" role="img" aria-labelledby="title description">
+<title id="title">01  DSH 跨会话记忆</title><desc id="description">旧会话进入本地 SQLite，新会话通过只读工具查询，QQ 为可选来源。</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" viewBox="0 0 8 8"><path d="M0 0L8 4L0 8Z" fill="#55718c"/></marker></defs>
+<rect width="1120" height="423" rx="20" fill="#f5f8fd"/><rect width="1120" height="103" rx="20" fill="#172c46"/><path d="M0 80H1120V103H0Z" fill="#172c46"/>
+<g font-family="Microsoft YaHei, Noto Sans CJK SC, PingFang SC, sans-serif">
+<text x="34" y="45" font-size="29" font-weight="700" fill="#ffffff">01  DSH 跨会话记忆</text>
+<text x="35" y="75" font-size="16" fill="#c7d9f0">两个会话保持独立，通过同一个本地档案恢复上下文。</text>
+<text x="34" y="132" font-size="14" font-weight="700" fill="#426280">来源</text>
+<text x="404" y="132" font-size="14" font-weight="700" fill="#426280">本地记忆层</text>
+<text x="774" y="132" font-size="14" font-weight="700" fill="#426280">当前会话</text>
+<path d="M346 187H399" fill="none" stroke="#55718c" stroke-width="2"  marker-end="url(#arrow)"/>
+<path d="M346 304H370V209H399" fill="none" stroke="#55718c" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+<path d="M560 227V259" fill="none" stroke="#55718c" stroke-width="2"  marker-end="url(#arrow)"/>
+<path d="M930 227V259" fill="none" stroke="#55718c" stroke-width="2"  marker-end="url(#arrow)"/>
+<path d="M774 292H721" fill="none" stroke="#55718c" stroke-width="2"  marker-end="url(#arrow)"/>
+<path d="M716 318H769" fill="none" stroke="#55718c" stroke-width="2"  marker-end="url(#arrow)"/>
+<rect x="34" y="147" width="312" height="80" rx="12" fill="#eef5ff" stroke="#9ab8e8"/><text x="50" y="172" font-size="18" font-weight="700" fill="#1d4a88">DSH 旧会话</text><text x="50" y="194" font-size="14" fill="#31475e">会话 A 的可见消息</text><text x="50" y="213" font-size="14" fill="#31475e">保留消息 ID、角色与时间</text>
+<rect x="34" y="264" width="312" height="80" rx="12" fill="#fff4e4" stroke="#dec091"/><text x="50" y="289" font-size="18" font-weight="700" fill="#82520e">QQ 或其他来源 · 可选</text><text x="50" y="311" font-size="14" fill="#31475e">从已持久化账本导入</text><text x="50" y="330" font-size="14" fill="#31475e">独立维护导入游标</text>
+<rect x="404" y="147" width="312" height="80" rx="12" fill="#e8faf4" stroke="#8bcbb7"/><text x="420" y="172" font-size="18" font-weight="700" fill="#1d6154">导入适配器</text><text x="420" y="194" font-size="14" fill="#31475e">校验来源、会话和角色</text><text x="420" y="213" font-size="14" fill="#31475e">稳定身份去重，重试可复跑</text>
+<rect x="404" y="264" width="312" height="80" rx="12" fill="#e8faf4" stroke="#8bcbb7"/><text x="420" y="289" font-size="18" font-weight="700" fill="#1d6154">SQLite 独立档案</text><text x="420" y="311" font-size="14" fill="#31475e">正文、变更事件与派生索引</text><text x="420" y="330" font-size="14" fill="#31475e">同一个智能体可拥有多个会话</text>
+<rect x="774" y="147" width="312" height="80" rx="12" fill="#f2eeff" stroke="#bcadef"/><text x="790" y="172" font-size="18" font-weight="700" fill="#573895">DSH 新会话</text><text x="790" y="194" font-size="14" fill="#31475e">会话 B 收到当前问题</text><text x="790" y="213" font-size="14" fill="#31475e">需要回忆时才调用工具</text>
+<rect x="774" y="264" width="312" height="80" rx="12" fill="#f2eeff" stroke="#bcadef"/><text x="790" y="289" font-size="18" font-weight="700" fill="#573895">只读工具入口</text><text x="790" y="311" font-size="14" fill="#31475e">先检索，再按命中 ID 读上下文</text><text x="790" y="330" font-size="14" fill="#31475e">宿主负责授权和返回范围</text>
+<line x1="34" x2="1086" y1="371" y2="371" stroke="#c5d5e9"/>
+<text x="35" y="401" font-size="15" fill="#31475e">实线表示主链路。虚线表示可选来源。数据库保存独立的会话边界。</text>
+</g></svg>
