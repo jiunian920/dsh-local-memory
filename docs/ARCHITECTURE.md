@@ -128,7 +128,7 @@ python -X utf8 memory.py --db runtime/memory.sqlite3 --actor demo import-jsonl e
 
 1. 打开 DSH 当前版本的私有工作配置或对应预设的配置入口。先备份正在使用的配置。在支持 Cordis profile patch 的版本，把 [配置示例](../examples/dsh-profile.example.yml) 的插件操作合并进私有配置。已有同类插件时核对其标识和作用范围，避免重复注册。
 2. 将示例里的 Python 路径、`mcp_server.py` 路径和数据库路径换成自己的实际绝对路径。`--actor` 必须与 `init` 的值相同。使用虚拟环境时应填写该环境里的解释器，而非终端中的别名。若版本提供 MCP 管理界面，可在界面登记同一组 stdio 命令和参数。
-3. 仅在私有预设注册，按宿主流程重新加载该配置。工具列表应出现 `search_memory` 和 `read_memory_context`。有些宿主会加上命名空间，例如 `mcp__memory__search_memory`，以实际工具列表为准。
+3. 仅在私有预设注册，按宿主流程重新加载该配置。工具列表应出现 `search_memory`、`read_memory_context` 和 `browse_memory_directory`。有些宿主会加上命名空间，例如 `mcp__memory__search_memory`，以实际工具列表为准。
 4. 手动启动脚本会等待标准输入，属于正常行为。`verify.py` 可独立检查初始化、工具列表、检索和回读。DSH 内再做下节的双会话测试，确认当前版本实际发现并调用了工具。
 
 配置中的进程只打开现有档案，不能通过工具写入、选别的数据库、导入日志或发网络请求。它固定 `actor`，核对数据库元数据，并为每次调用建立只读连接。stdio 是进程间传输方式，宿主仍要把这个入口绑定给已授权的调用方。配置样例针对使用 Cordis patch 和 `@deepseek-ai/dsh-mcp-client` 的宿主形态，版本不同先查看当前安装的插件和配置定义。 [DeepSeek Harness 官方仓库](https://github.com/deepseek-ai/deepseek-harness) · [MCP stdio 规范](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports)
@@ -228,7 +228,7 @@ python -X utf8 verify.py --model models/minilm
 | 相似度 | 归一化向量内积 | 每条消息取最佳块，默认阈值 0.25，最多 80 个消息候选 |
 | 融合 | 与字面候选按名次合并 | 两通道分数含义不同，RRF 避免直接相加原始分数 |
 
-模型版本、分词设置、池化或字节表示变化时，要更新 `MODEL_ID`，用新规则重建，查询仅匹配相同模型指纹。索引可重建而正文继续可用。CPU 全量扫描的时间约随块数乘以向量维数增长，加载矩阵也消耗内存。可先按库内权限和数据范围缩小候选，再考虑用 ANN 索引，并用标注问答集对照全量结果。 [基础 MiniLM 模型卡](https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2) · [固定版 ONNX 模型文件](https://huggingface.co/Xenova/paraphrase-multilingual-MiniLM-L12-v2/tree/2c4055b12046f11709e9df2c122e59ffbdc2f900) · [ONNX Runtime Python API](https://onnxruntime.ai/docs/api/python/api_summary.html)
+模型版本、分词设置、池化或字节表示变化时，要更新 `MODEL_ID`，用新规则重建，查询仅匹配相同模型指纹。索引可重建而正文继续可用。CPU 精确搜索的时间约随符合条件的块数与向量维数的乘积增长。新版按批取向量矩阵，将一次加载限制在 1,536 个分片。可先按库内权限和数据范围缩小候选，再考虑用 ANN 索引，并用标注问答集对照全量结果。 [基础 MiniLM 模型卡](https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2) · [固定版 ONNX 模型文件](https://huggingface.co/Xenova/paraphrase-multilingual-MiniLM-L12-v2/tree/2c4055b12046f11709e9df2c122e59ffbdc2f900) · [ONNX Runtime Python API](https://onnxruntime.ai/docs/api/python/api_summary.html)
 
 <a id="privacy"></a>
 
@@ -336,7 +336,7 @@ DSH 跨会话复建不依赖此扩展。基础库、只读接口和双会话验�
 | 上下文成本 | 每次只取少量命中和邻近消息，有明确字符上限 | 召回和切片需要调优。当前未测量真实模型的 token 节省比例 |
 | 本地可迁移性 | 单机基础层只需 Python 与 SQLite。可通过快照或 JSONL 迁移 | 旧宿主文件格式、MCP 配置和可选依赖仍会随版本及平台变化 |
 | 检索质量 | 精确词用 FTS，同义句可用本地向量，结果可回读原文 | 短词回退可能扫描。多义词、短对话和事实冲突仍需核验。没有通用质量保证 |
-| 性能与规模 | 单机轻量，无独立向量数据库进程，模型可用 CPU | 向量层做全量扫描，大库的延迟和内存上升。SQLite 写操作串行 |
+| 性能与规模 | 单机轻量，无独立向量数据库进程，模型可用 CPU | 向量层按批扫描符合条件的分片，大库查询延迟可能上升。SQLite 写操作串行 |
 | 隐私 | 数据保存在可控位置，私有预设与公开入口可以分开 | SQLite 示例没有应用层加密和多租户鉴权。在线模型可能接收工具返回内容 |
 | 故障恢复 | 正文和索引分离，派生数据可重建，可从一致快照恢复 | 备份必须实际演练。外部来源缺失的历史无法由系统补齐 |
 
@@ -381,3 +381,7 @@ DSH 跨会话复建不依赖此扩展。基础库、只读接口和双会话验�
 ### 10.3 交付验收范围
 
 参考实现已在 Windows 与 Python 3.12 用虚构数据运行自检。标准库路径验证了纯文本 DSH 双会话样本、幂等、坏行事务回滚、全文及短词检索、尝试事件的默认排除、同会话回读、备份恢复、重建和 MCP stdio。另用已校验的公开模型与本地依赖验证了拼接 Zstandard 帧、向量索引复跑和语义命中。实际 DSH、Claude Desktop 和 Cursor 客户端界面、其他系统平台、自动任务和 QQ 适配服务需由部署者按各自环境验收。
+
+## 主题目录与来源文档
+
+公开版用 `cards.details` 保存日期、情绪与主题引用，用 `metadata` 保存主题、别名和首页分类。库内的主题和日期视图指向已有原文 ID。目录可用只读 MCP 或命令行查看。日记、日志和现状卡的导入例子及 schema 1 升级说明见 [快速开始](QUICKSTART.md#document-import) 与 [1.1.0 更新说明](UPDATE-1.1.0.md)。

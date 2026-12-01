@@ -23,9 +23,27 @@ python -X utf8 quickstart.py
 
 如需手动填路径，使用 [通用 JSON 样例](../examples/config.example.json)。需要替换的三个值是 Python 可执行文件、`mcp_server.py` 和 SQLite 文件的绝对路径。Cursor 手填时在 `local-memory` 下再加 `"type": "stdio"`。在 JSON 中，Windows 路径可以写成使用正斜杠的形式，也可以把反斜杠写成 `\\`。路径含空格时直接作为一个 JSON 字符串填写。
 
+<a id="document-import"></a>
+
+## 增量导入日记和文档
+
+使用演示库可直接试用主题、日记和固定记录。
+
+```sh
+python -X utf8 memory.py --db runtime/demo/memory.sqlite3 --actor demo topics examples/topics.json
+python -X utf8 memory.py --db runtime/demo/memory.sqlite3 --actor demo import-docs examples/diary --source demo-diary --diary --event-log
+python -X utf8 memory.py --db runtime/demo/memory.sqlite3 --actor demo import-docs examples/projects --source demo-project
+python -X utf8 memory.py --db runtime/demo/memory.sqlite3 --actor demo directory 事 --topic 示例项目
+python -X utf8 memory.py --db runtime/demo/memory.sqlite3 --actor demo search "按情绪查" --mood 踏实
+```
+
+`--source` 是自己为资料目录取的稳定标签。重复扫描同一目录时沿用它。文档按相对文件名定位，同一个文件更新后沿用记录 ID。扫描 Markdown 和纯文本，跳过文件名以 `_` 开头或含「模板」的文件。
+
+文档可在开头的 `<!-- memory … -->` 注释中放 JSON 元数据。用 `--diary` 启用日记视图。用 `--event-log` 提取日志正文里 `- 【事】完成验证 ｜ 情绪：踏实｜期待` 这类标记。详情见[示例日记](../examples/diary/2026-12-01-example.md)和[现状卡样例](../examples/projects/current.md)。
+
 ## 验收与排障
 
-1. 在客户端确认看到 `search_memory` 和 `read_memory_context`。名称可能带宿主命名空间。
+1. 在客户端确认看到 `search_memory`、`read_memory_context` 和 `browse_memory_directory`。名称可能带宿主命名空间。
 2. 用虚构演示库试问「请用本地记忆工具找出此前约定的验收短语，再核对原文来自哪场会话。」预期短语为「青色风筝」，来自 `demo-session-a` 的用户原话。
 3. 如果客户端看不到工具，检查解释器、脚本和数据库路径，以及宿主的 MCP 日志。命令行可用 `python -X utf8 verify.py` 独立检查 stdio 初始化、工具列表和调用。
 4. 使用自己的资料时，按[导入真实 DSH 日志](ARCHITECTURE.md#quickstart)替换数据源。通过 MCP 可以读取已经导入的档案。要归档其他客户端自己的聊天记录，需要另外编写对应的导入适配器。

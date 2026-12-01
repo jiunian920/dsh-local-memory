@@ -9,6 +9,27 @@
 
 ![两场 DSH 会话通过独立 SQLite 档案按需找回原文](figures/01-cross-session.svg)
 
+## 1.1.0 新版功能
+
+- **主题目录**。可以从「人、事、约定、日子、素材」浏览。同一条原文可在多个主题和日期入口出现。
+- **项目现状卡**。记录当前做法、核实日期和证据 ID，方便从现状跳回原文。
+- **日记与情绪**。增量导入 Markdown 和纯文本。可按日期、主题和情绪筛选。日志支持项目符号开头的 `【事】`，过滤文档模板。
+- **固定记录**。支持手动固定、解固定和记录理由。目录、检索与原文回读通过只读 MCP 提供。
+- **分批语义检索**。全文无匹配时继续做字面兜底，语义按查询范围分批精确算分。每批读取最多 1,536 个向量。
+
+```mermaid
+flowchart LR
+    A["DSH 日志和文档"] --> B["增量导入"]
+    B --> C["SQLite 原文和证据"]
+    C --> D["主题目录和现状卡"]
+    C --> E["FTS5 与分批向量"]
+    D --> F["stdio MCP"]
+    E --> F
+    F --> G["按 ID 同源回读"]
+```
+
+[文档与目录快速开始](docs/QUICKSTART.md#document-import) · [升级与回退说明](docs/UPDATE-1.1.0.md)
+
 ## 一条命令体验
 
 在仓库根目录，用 Python 3.12 执行。Windows 有多个 Python 时可用 `py -3.12 -X utf8 quickstart.py`。
@@ -65,7 +86,7 @@ SQLite、MCP 和混合检索已经有不少公开实现。下面按公开资料�
 
 - **并发与备份。** WAL 支持读写并行，活动写事务仍是串行的。多来源部署应按库串行调度导入。在线备份使用 SQLite Backup API 生成一致性快照。 [SQLite WAL](https://sqlite.org/wal.html) · [备份与恢复](docs/ARCHITECTURE.md#ops)
 - **RRF 和时效。** 余弦相似度用于给向量候选排序，RRF 按名次融合全文和向量两路结果。90 天是融合后的默认半衰期，用于调节普通记录的重要性加成。固定、衰减只影响排序。 [RRF 论文](https://cormack.uwaterloo.ca/cormacksigir09-rrf.pdf) · [排序公式](docs/ARCHITECTURE.md#retrieval)
-- **ONNX 开销。** 语义层默认关闭，启用后用本地 CPU 推理和全量向量扫描，库增大时延迟与内存用量也会上升。基础全文检索可独立运行。 [可选语义索引](docs/ARCHITECTURE.md#retrieval)
+- **ONNX 开销。** 语义层默认关闭，启用后用本地 CPU 推理并分批计算每个符合范围的有效向量。分批限制峰值内存，库增大时查询耗时仍可能上升。基础全文检索可独立运行。 [可选语义索引](docs/ARCHITECTURE.md#retrieval)
 
 ## 项目来源与许可
 

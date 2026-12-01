@@ -19,7 +19,7 @@ CREATE TRIGGER IF NOT EXISTS evidence_no_delete BEFORE DELETE ON evidence_events
 BEGIN SELECT RAISE(ABORT, 'evidence is append-only'); END;
 CREATE TABLE IF NOT EXISTS cards (
     message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
-    source_digest TEXT NOT NULL, extract TEXT NOT NULL
+    source_digest TEXT NOT NULL, extract TEXT NOT NULL, details TEXT NOT NULL DEFAULT '{}'
 );
 CREATE TABLE IF NOT EXISTS chunks (
     message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
@@ -30,5 +30,6 @@ CREATE TABLE IF NOT EXISTS memory_policy (
     message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
     importance REAL NOT NULL DEFAULT 1 CHECK(importance BETWEEN 0 AND 5),
     pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0,1)),
-    half_life_days REAL NOT NULL DEFAULT 90 CHECK(half_life_days >= 1)
+    half_life_days REAL NOT NULL DEFAULT 90 CHECK(half_life_days >= 1),
+    pin_reason TEXT NOT NULL DEFAULT '', pin_marker TEXT NOT NULL DEFAULT ''
 );

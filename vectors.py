@@ -14,6 +14,7 @@ FILES = {
     "tokenizer.json": "b60b6b43406a48bf3638526314f3d232d97058bc93472ff2de930d43686fa441",
 }
 MODEL_ID = f"{REPO}@{REVISION}:q8-mean-l2-256-le-f32-v1"
+VECTOR_BATCH_SIZE = 1536
 
 
 def digest(path):
@@ -91,9 +92,14 @@ def index(db, folder):
             "SELECT message_id,start,text,digest FROM chunks WHERE vector IS NULL OR model_id IS NOT ? "
             "ORDER BY message_id,start", (MODEL_ID,)
         ).fetchall()
-        cache = dict(db.execute("SELECT digest,vector FROM chunks WHERE model_id=? AND vector IS NOT NULL", (MODEL_ID,)))
         for offset in range(0, len(pending), 24):
             batch = pending[offset:offset + 24]
+            cache = {}
+            for key in {row["digest"] for row in batch}:
+                prior = db.execute("SELECT vector FROM chunks WHERE model_id=? AND digest=? "
+                                   "AND vector IS NOT NULL LIMIT 1",(MODEL_ID,key)).fetchone()
+                if prior:
+                    cache[key] = prior[0]
             unknown = {r["digest"]: r["text"] for r in batch if r["digest"] not in cache}
             if unknown:
                 cache.update((key, value.tobytes()) for key, value in zip(unknown, model.encode(list(unknown.values()))))
@@ -104,27 +110,27 @@ def index(db, folder):
     return {"indexed": len(pending), "model_id": MODEL_ID}
 
 
-def semantic(db, query, allowed, model):
+def semantic(db, query, allowed, model, params=()):
     np = model.np
     vector = model.encode([query])[0]
-    rows = db.execute(
-        "SELECT c.message_id,c.start,c.text,c.vector FROM chunks c JOIN messages m ON m.id=c.message_id "
-        "WHERE c.model_id=? AND c.vector IS NOT NULL" + allowed + " ORDER BY c.message_id,c.start", (MODEL_ID,)
-    ).fetchall()
-    if not rows:
-        return []
-    matrix = np.vstack([np.frombuffer(r["vector"], dtype="<f4") for r in rows])
-    similarities = matrix @ vector
-    seen = set()
+    cursor = db.execute(
+        "SELECT c.message_id,c.start,c.vector FROM chunks c JOIN messages m ON m.id=c.message_id "
+        "LEFT JOIN cards cd ON cd.message_id=m.id WHERE c.model_id=? AND c.vector IS NOT NULL"+
+        allowed+" ORDER BY c.message_id,c.start", (MODEL_ID,*params)
+    )
+    best = {}
+    while rows := cursor.fetchmany(VECTOR_BATCH_SIZE):
+        matrix = np.vstack([np.frombuffer(row["vector"],dtype="<f4") for row in rows])
+        similarities = np.einsum("ij,j->i",matrix,vector)
+        for index in np.flatnonzero(similarities >= 0.25):
+            row = rows[int(index)]
+            ident, score = row["message_id"], float(similarities[index])
+            if ident not in best or score > best[ident][0]:
+                best[ident] = (score,row["start"])
     results = []
-    for i in np.argsort(-similarities, kind="stable"):
-        score = float(similarities[i])
-        if score < 0.25 or len(results) >= 80:
-            break
-        row = rows[i]
-        if row["message_id"] not in seen:
-            seen.add(row["message_id"])
-            results.append((row["message_id"], score, row["text"]))
+    for ident,(score,start) in sorted(best.items(),key=lambda hit:hit[1][0],reverse=True)[:80]:
+        snippet = db.execute("SELECT text FROM chunks WHERE message_id=? AND start=?",(ident,start)).fetchone()[0]
+        results.append((ident,score,snippet))
     return results
 
 

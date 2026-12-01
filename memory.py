@@ -11,6 +11,8 @@ import re
 import sqlite3
 import sys
 
+import documents
+
 SCHEMA = Path(__file__).with_name("schema.sql")
 FIELDS = ("source", "session", "locator", "timestamp", "role", "kind", "body", "digest")
 KINDS = {"transcript", "summary", "spoken", "attempt"}
@@ -43,13 +45,24 @@ def time_value(value):
     return parsed.astimezone(timezone.utc)
 
 
+def memory_epoch(value):
+    if isinstance(value, str) and documents.day(value)==value:
+        value += "T00:00:00+00:00"
+    parsed = time_value(value)
+    return parsed.timestamp() if parsed else None
+
+
+def redact(text):
+    return TOKEN.sub(r"\1[redacted]",text)
+
+
 def label(value):
     if not SAFE_LABEL.fullmatch(value):
         raise ValueError("use a short ASCII identifier for actor and source")
     return value
 
 
-def open_db(path, actor, writable=False, create=False):
+def open_db(path, actor, writable=False, create=False, legacy_read=False):
     label(actor)
     path = Path(path).resolve()
     mode = "rwc" if create else "rw" if writable else "ro"
@@ -57,16 +70,30 @@ def open_db(path, actor, writable=False, create=False):
     db.row_factory = sqlite3.Row
     try:
         db.execute("PRAGMA foreign_keys=ON")
+        db.create_function("memory_epoch",1,memory_epoch,deterministic=True)
         if create:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript(SCHEMA.read_text(encoding="utf-8"))
             with db:
                 db.execute("INSERT OR IGNORE INTO metadata VALUES ('actor', ?)", (actor,))
-                db.execute("INSERT OR IGNORE INTO metadata VALUES ('schema_version', '1')")
+                db.execute("INSERT OR IGNORE INTO metadata VALUES ('schema_version', '2')")
 
         metadata = dict(db.execute("SELECT key, value FROM metadata"))
-        if metadata.get("actor") != actor or metadata.get("schema_version") != "1":
-            raise ValueError("database actor or schema does not match")
+        if metadata.get("actor") != actor:
+            raise ValueError("database actor does not match")
+        version = metadata.get("schema_version")
+        if version=="1" and (writable or create):
+            with writer(db):
+                # Recheck inside the lock in case another writer just migrated it.
+                if db.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()[0]=="1":
+                    db.execute("ALTER TABLE cards ADD COLUMN details TEXT NOT NULL DEFAULT '{}'")
+                    db.execute("ALTER TABLE memory_policy ADD COLUMN pin_reason TEXT NOT NULL DEFAULT ''")
+                    db.execute("ALTER TABLE memory_policy ADD COLUMN pin_marker TEXT NOT NULL DEFAULT ''")
+                    db.execute("UPDATE metadata SET value='2' WHERE key='schema_version'")
+        elif version!="2" and not (version=="1" and legacy_read):
+            raise ValueError("database schema does not match; run upgrade for a version-1 public database")
+        if writable or create:
+            db.execute("CREATE INDEX IF NOT EXISTS chunk_model_digest ON chunks(model_id,digest) WHERE vector IS NOT NULL")
         return db
     except BaseException:
         db.close()
@@ -155,7 +182,9 @@ def append_event(db, ident, operation, record):
 def derive(db, ident, body, digest):
     db.execute("DELETE FROM message_fts WHERE rowid=?", (ident,))
     db.execute("INSERT INTO message_fts(rowid,body) VALUES (?,?)", (ident, body))
-    db.execute("INSERT OR REPLACE INTO cards VALUES (?,?,?)", (ident, digest, body[:320]))
+    db.execute("""INSERT INTO cards(message_id,source_digest,extract) VALUES (?,?,?)
+                  ON CONFLICT(message_id) DO UPDATE SET source_digest=excluded.source_digest,
+                  extract=excluded.extract""",(ident,digest,body[:320]))
     db.execute("DELETE FROM chunks WHERE message_id=?", (ident,))
     for start in range(0, len(body), 180):
         chunk = body[start:start + 220]
@@ -174,7 +203,7 @@ def add(db, row):
     role, kind = row["role"], row["kind"]
     if role not in ("user", "assistant", "document") or kind not in KINDS:
         raise ValueError("unknown role or evidence kind")
-    body = TOKEN.sub(r"\1[redacted]", body).strip()
+    body = redact(body).strip()
     if not body:
         return "empty"
     timestamp = time_value(row.get("timestamp"))
@@ -182,6 +211,8 @@ def add(db, row):
     values = (source, session, locator, timestamp.isoformat() if timestamp else "", role, kind, body, digest)
     old = db.execute("SELECT * FROM messages WHERE source=? AND session=? AND locator=?", values[:3]).fetchone()
     if old and tuple(old[k] for k in FIELDS) == values:
+        if "details" in row:
+            documents.store_details(db,old["id"],row["details"],row.get("pin_reason",""))
         return "duplicate"
     if old:
         ident = old["id"]
@@ -196,6 +227,8 @@ def add(db, row):
     append_event(db, ident, status, dict(zip(FIELDS, values)))
     if not old or old["digest"] != digest:
         derive(db, ident, body, digest)
+    if "details" in row:
+        documents.store_details(db,ident,row["details"],row.get("pin_reason",""))
     return status
 
 
@@ -211,30 +244,54 @@ def like_pattern(query):
     return "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
 
-def search(db, query, limit=5, include_attempts=False, model=None):
+def search(db, query, limit=5, include_attempts=False, model=None, **criteria):
     query = query.strip()
     if not 1 <= len(query) <= 300:
         raise ValueError("query length must be 1 to 300 characters")
     limit = min(max(int(limit), 1), 20)
     allowed = "" if include_attempts else " AND m.kind <> 'attempt'"
+    extra, params = documents.filters(db, **criteria)
+    allowed += extra
+    if criteria.get("diary") or criteria.get("mood"):
+        mood = criteria.get("mood")
+        rank = "EXISTS(SELECT 1 FROM json_each(cd.details,'$.mood') WHERE value=?) DESC," if mood else ""
+        rows = db.execute(
+            "SELECT m.id,m.source,m.session,m.timestamp,m.role,m.kind,cd.details,cd.extract "
+            "FROM messages m JOIN cards cd ON cd.message_id=m.id WHERE 1=1"+allowed+
+            f" ORDER BY {rank} memory_epoch(coalesce(json_extract(cd.details,'$.at'),m.timestamp)) DESC,m.id DESC LIMIT ?",
+            (*params,*((mood,) if mood else ()),limit))
+        result = []
+        for row in rows:
+            hit = dict(row)
+            meta = json.loads(hit.pop("details"))
+            hit["preview"] = meta.get("summary") or hit.pop("extract")
+            hit.pop("extract",None)
+            hit.update(occurred_at=meta.get("at"),mood=meta.get("mood",[]))
+            if mood:
+                hit["mood_match"] = "confirmed" if mood in hit["mood"] else "candidate"
+                if hit["mood_match"]=="candidate":
+                    hit["suggested_mood"]=meta.get("mood_candidates",[])
+            result.append(hit)
+        return result
     lexical = []
     if len(query) >= 3:
         phrase = '"' + query.replace('"', '""') + '"'
         lexical = db.execute(
             "SELECT m.id FROM message_fts JOIN messages m ON m.id=message_fts.rowid "
-            "WHERE message_fts MATCH ?" + allowed + " ORDER BY rank,m.id LIMIT 80",
-            (phrase,),
+            "LEFT JOIN cards cd ON cd.message_id=m.id WHERE message_fts MATCH ?" + allowed + " ORDER BY rank,m.id LIMIT 80",
+            (phrase,*params),
         ).fetchall()
     if not lexical:
         lexical = db.execute(
-            "SELECT m.id FROM messages m WHERE m.body LIKE ? ESCAPE '\\'" + allowed + " ORDER BY m.id DESC LIMIT 80",
-            (like_pattern(query),),
+            "SELECT m.id FROM messages m LEFT JOIN cards cd ON cd.message_id=m.id "
+            "WHERE m.body LIKE ? ESCAPE '\\'" + allowed + " ORDER BY m.id DESC LIMIT 80",
+            (like_pattern(query),*params),
         ).fetchall()
     scores = {row[0]: 1 / (60 + rank) for rank, row in enumerate(lexical, 1)}
     snippets = {}
     if model is not None:
         from vectors import semantic
-        for rank, (ident, similarity, snippet) in enumerate(semantic(db, query, allowed, model), 1):
+        for rank, (ident, similarity, snippet) in enumerate(semantic(db, query, allowed, model, params), 1):
             scores[ident] = scores.get(ident, 0.0) + 1 / (60 + rank)
             snippets[ident] = (similarity, snippet)
     results = []
@@ -269,7 +326,7 @@ def context(db, ident, radius=2):
     if selected is None:
         return []
     rows = db.execute(
-        "SELECT * FROM messages WHERE source=? AND session=? ORDER BY timestamp,id", tuple(selected)
+        "SELECT * FROM messages WHERE source=? AND session=? ORDER BY memory_epoch(timestamp),id", tuple(selected)
     ).fetchall()
     pos = next(i for i, row in enumerate(rows) if row["id"] == ident)
     radius = min(max(int(radius), 0), 5)
@@ -284,17 +341,22 @@ def context(db, ident, radius=2):
     return result
 
 
-def set_policy(db, ident, pinned, importance, half_life):
+def set_policy(db, ident, pinned, importance, half_life, reason=None):
     with writer(db):
-        db.execute("INSERT OR REPLACE INTO memory_policy VALUES (?,?,?,?)", (ident, importance, int(pinned), half_life))
-        append_event(db, ident, "policy", dict(pinned=pinned, importance=importance, half_life_days=half_life))
-    return {"id": ident, "pinned": pinned, "importance": importance, "half_life_days": half_life}
+        prior = db.execute("SELECT pin_reason FROM memory_policy WHERE message_id=?",(ident,)).fetchone()
+        reason = redact(reason)[:500] if reason is not None else (prior[0] if prior else "")
+        db.execute("""INSERT INTO memory_policy(message_id,importance,pinned,half_life_days,pin_reason) VALUES(?,?,?,?,?)
+                     ON CONFLICT(message_id) DO UPDATE SET importance=excluded.importance,pinned=excluded.pinned,
+                     half_life_days=excluded.half_life_days,pin_reason=excluded.pin_reason""",
+                   (ident,importance,int(pinned),half_life,reason))
+        result = dict(id=ident,pinned=pinned,importance=importance,half_life_days=half_life,pin_reason=reason)
+        append_event(db,ident,"policy",result)
+    return result
 
 
 def rebuild(db):
     with writer(db):
         db.execute("DELETE FROM message_fts")
-        db.execute("DELETE FROM cards")
         db.execute("DELETE FROM chunks")
         for row in db.execute("SELECT id,body,digest FROM messages ORDER BY id"):
             derive(db, *row)
@@ -334,7 +396,7 @@ def cli():
     parser.add_argument("--db", type=Path, required=True)
     parser.add_argument("--actor", required=True)
     commands = parser.add_subparsers(dest="cmd", required=True)
-    for name in ("init", "check", "rebuild"):
+    for name in ("init", "upgrade", "check", "rebuild"):
         commands.add_parser(name)
     for name in ("import-jsonl", "import-dsh"):
         p = commands.add_parser(name)
@@ -343,10 +405,26 @@ def cli():
             p.add_argument("--source", required=True)
             p.add_argument("--session", required=True)
             p.add_argument("--preset")
+    p = commands.add_parser("import-docs")
+    p.add_argument("directory", type=Path)
+    p.add_argument("--source",required=True)
+    p.add_argument("--diary",action="store_true")
+    p.add_argument("--event-log",action="store_true")
+    p = commands.add_parser("topics")
+    p.add_argument("file",type=Path)
+    p = commands.add_parser("directory")
+    p.add_argument("view",choices=documents.VIEWS)
+    p.add_argument("--topic")
+    p.add_argument("--limit",type=int,default=30)
     p = commands.add_parser("search")
     p.add_argument("query")
     p.add_argument("--limit", type=int, default=5)
     p.add_argument("--include-attempts", action="store_true")
+    p.add_argument("--topic")
+    p.add_argument("--date-from")
+    p.add_argument("--date-to")
+    p.add_argument("--mood")
+    p.add_argument("--diary",action="store_true")
     p.add_argument("--model", type=Path)
     p = commands.add_parser("context")
     p.add_argument("id", type=int)
@@ -354,6 +432,7 @@ def cli():
     p = commands.add_parser("policy")
     p.add_argument("id", type=int)
     p.add_argument("--pinned", action="store_true")
+    p.add_argument("--reason")
     p.add_argument("--importance", type=float, default=1)
     p.add_argument("--half-life", type=float, default=90)
     p = commands.add_parser("backup")
@@ -363,14 +442,23 @@ def cli():
     args = parser.parse_args()
     if args.cmd == "init":
         args.db.parent.mkdir(parents=True, exist_ok=True)
-    writable = args.cmd in ("index", "rebuild", "policy", "import-jsonl", "import-dsh")
-    with closing(open_db(args.db, args.actor, writable, args.cmd == "init")) as db:
+    writable = args.cmd in ("upgrade", "index", "rebuild", "policy", "import-jsonl", "import-dsh", "import-docs", "topics")
+    with closing(open_db(args.db,args.actor,writable,args.cmd=="init",
+                         legacy_read=args.cmd in ("backup","check"))) as db:
         if args.cmd in ("import-jsonl", "import-dsh"):
             with open_log(args.file) as stream:
                 entries = (row for _, row in records(stream)) if args.cmd == "import-jsonl" else dsh_rows(
                     stream, args.source, args.session, args.preset
                 )
                 result = ingest(db, entries)
+        elif args.cmd == "import-docs":
+            result = ingest(db, documents.read_documents(args.directory,label(args.source),args.diary,args.event_log))
+        elif args.cmd == "topics":
+            result = documents.import_topics(db,args.file)
+        elif args.cmd == "directory":
+            with db:
+                db.execute("BEGIN")
+                result = documents.directory(db,args.view,args.topic,args.limit)
         elif args.cmd == "search":
             with db:
                 db.execute("BEGIN")
@@ -378,11 +466,12 @@ def cli():
                 if args.model is not None:
                     from vectors import Embedder
                     model = Embedder(args.model)
-                result = search(db, args.query, args.limit, args.include_attempts, model)
+                result = search(db, args.query, args.limit, args.include_attempts, model,
+                                topic=args.topic,date_from=args.date_from,date_to=args.date_to,mood=args.mood,diary=args.diary)
         elif args.cmd == "context":
             result = context(db, args.id, args.radius)
         elif args.cmd == "policy":
-            result = set_policy(db, args.id, args.pinned, args.importance, args.half_life)
+            result = set_policy(db, args.id, args.pinned, args.importance, args.half_life, args.reason)
         elif args.cmd == "backup":
             result = backup(db, args.directory)
         elif args.cmd == "index":

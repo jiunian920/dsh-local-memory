@@ -1,0 +1,16 @@
+[
+  {
+    "id": "project",
+    "label": "示例项目",
+    "view": "事",
+    "aliases": [
+      "演示项目"
+    ]
+  },
+  {
+    "id": "diary",
+    "label": "日记",
+    "view": "日子",
+    "aliases": []
+  }
+]

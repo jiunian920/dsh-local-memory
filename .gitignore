@@ -23,3 +23,11 @@ node_modules/
 !/examples/session-a.jsonl
 !/examples/session-b.jsonl
 !/examples/normalized.jsonl
+
+/config.json
+/*.local.json
+/来源配置.json
+/数据/
+/备份/
+/依赖/
+/锁/
