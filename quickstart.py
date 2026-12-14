@@ -5,7 +5,8 @@ from pathlib import Path
 import sqlite3
 import sys
 
-from memory import dsh_rows, ingest, open_db, open_log, search
+from memory import VERSION, dsh_rows, ingest, open_db, open_log, search
+from association import find
 
 ROOT = Path(__file__).resolve().parent
 DEMO = ROOT / "runtime" / "demo"
@@ -23,6 +24,7 @@ def main():
     DEMO.mkdir(parents=True, exist_ok=True)
     with closing(open_db(DATABASE, "demo", writable=True, create=True)) as db:
         stats = ingest(db, sample_rows())
+        quote = find(db, "青色风筝")
         hit = next(
             item for item in search(db, "青色风筝", limit=20)
             if item["session"] == "demo-session-a"
@@ -39,7 +41,9 @@ def main():
         payload = {"mcpServers": {"local-memory": config}}
         (DEMO / name).write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
-    print(f"演示库：{DATABASE}")
+    print(f"SQLite MCP Memory v{VERSION} · 演示库：{DATABASE}")
+    if quote:
+        print(f"自然联想 · #{quote['id']} · {quote['role']} · {quote['session']} · {quote['excerpt']}")
     print(f"本次新增 {stats['inserted']} 条，跳过重复 {stats['duplicate']} 条。")
     print(f"检索「青色风筝」命中旧会话 {hit['session']}，记录 #{hit['id']}。")
     print(f"Claude Desktop 和 Cursor 的配置示例已写入：{DEMO}")

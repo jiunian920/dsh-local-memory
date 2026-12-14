@@ -31,3 +31,10 @@ node_modules/
 /备份/
 /依赖/
 /锁/
+.pytest_cache/
+.ruff_cache/
+*.bak
+*.bak-*
+*.zip
+.DS_Store
+Thumbs.db

@@ -8,6 +8,8 @@ import subprocess
 import sys
 import tempfile
 
+from memory import VERSION
+
 HERE = Path(__file__).resolve().parent
 
 
@@ -46,6 +48,13 @@ def verify(model, zstd):
         assert not run("search", "失败发言标记")
         assert run("search", "失败发言标记", "--include-attempts")[0]["kind"] == "attempt"
         assert all(row["session"] == "demo-session-a" for row in run("context", 1))
+        quote = run("associate", "青色风筝")
+        assert quote["id"] == 1 and quote["role"] == "user" and "每周三" in quote["excerpt"]
+        assert run("associate", "--after", 1)["id"] == 2
+        assert run("associate", "--before", 1) is None
+        assert run("associate", "--after", 2) is None
+        assert run("associate", "失败发言标记") is None
+        assert run("associate", "演示资料") is None
         assert run("policy", 1, "--pinned", "--importance", 3)["pinned"]
 
         broken = root / "broken.jsonl"
@@ -71,6 +80,40 @@ def verify(model, zstd):
             assert run("index", "--model", model)["indexed"] == 0
             hits = run("search", "如何定期核对离线档案？", "--model", model)
             assert any(hit["semantic_similarity"] is not None for hit in hits)
+            # Force the no-lexical-hit path, exercising the existing vector store.
+            assert run("associate", "企鹅飞船", "--model", model) is None
+
+        diary = ("import-docs", "examples/diary", "--source", "journal", "--diary", "--event-log")
+        assert run(*diary)["inserted"] == 1
+        assert run(*diary)["duplicate"] == 1
+        sad = run("search", "幼苗", "--mood", "难过")[0]
+        happy = run("search", "重种", "--mood", "开心")[0]
+        assert sad["mood_scope"] == happy["mood_scope"] == "event"
+        assert sad["feeling"]["episode"] == happy["feeling"]["episode"]
+        assert sad["feeling"]["line"] != happy["feeling"]["line"]
+        assert sad["feeling"]["words"] == "有点心疼" and "松了口气" not in sad["preview"]
+        assert happy["feeling"]["aspect"] == "朋友的陪伴" and "心疼" not in happy["preview"]
+        assert run("search", "按情绪查", "--mood", "期待")[0]["mood_scope"] == "document"
+
+        more = root / "neighbors.jsonl"
+        rows = [
+            ("user", "夜空里的纸飞机。", "transcript"),
+            ("user", "Time sampled while preparing turn 4, step 1: 2026-01-02T19:00:00Z", "transcript"),
+            ("assistant", "明天再折一架。", "transcript"),
+            ("user", "晚安", "transcript"),
+            ("assistant", "这条发送失败。", "attempt"),
+            ("user", "后来的纸飞机。", "transcript"),
+        ]
+        more.write_text("".join(json.dumps(dict(
+            source="desktop", session="night", locator=str(i), kind=kind, role=role, body=body,
+            timestamp=f"2026-01-02T19:00:0{i}Z"
+        )) + "\n" for i, (role, body, kind) in enumerate(rows)), encoding="utf-8")
+        run("import-jsonl", more)
+        anchor = run("associate", "明天再折")["id"]
+        assert run("associate", "--before", anchor)["excerpt"] == rows[0][1]
+        short = run("associate", "--after", anchor)
+        assert short["excerpt"] == "晚安" and run("associate", "--after", short["id"]) is None
+        assert run("associate", "纸飞机")["mention"] is True
 
         requests = [
             {"id": 1, "method": "initialize",
@@ -82,6 +125,14 @@ def verify(model, zstd):
              "params": {"name": "search_memory", "arguments": {"query": "青色风筝"}}},
             {"id": 4, "method": "tools/call",
              "params": {"name": "read_memory_context", "arguments": {"id": 1}}},
+            {"id": 5, "method": "tools/call",
+             "params": {"name": "search_memory", "arguments": {"query": "青色风筝", "associate": True}}},
+            {"id": 6, "method": "tools/call",
+             "params": {"name": "read_memory_context", "arguments": {"id": anchor, "neighbor": "after"}}},
+            {"id": 7, "method": "tools/call",
+             "params": {"name": "search_memory", "arguments": {"query": "重种", "mood": "开心"}}},
+            {"id": 8, "method": "tools/call",
+             "params": {"name": "search_memory", "arguments": {"query": "演示", "associate": True, "actor": "other"}}},
         ]
         packet_stream = "\n".join(json.dumps({"jsonrpc": "2.0", **m}) for m in requests) + "\n"
         reply = subprocess.run(
@@ -89,9 +140,15 @@ def verify(model, zstd):
             input=packet_stream, encoding="utf-8", check=True, capture_output=True,
         )
         packets = [json.loads(line) for line in reply.stdout.splitlines()]
-        assert len(packets) == 4 and all("result" in packet for packet in packets)
+        assert len(packets) == 8 and all("result" in packet for packet in packets[:-1])
+        assert packets[0]["result"]["serverInfo"]["version"] == VERSION
+        assert len(packets[1]["result"]["tools"]) == 3
+        assert json.loads(packets[4]["result"]["content"][0]["text"]) == quote
+        assert json.loads(packets[5]["result"]["content"][0]["text"]) == short
+        assert json.loads(packets[6]["result"]["content"][0]["text"])[0]["feeling"] == happy["feeling"]
+        assert packets[7]["error"]["code"] == -32602
         assert json.loads(packets[2]["result"]["content"][0]["text"])[0]["session"] == "demo-session-a"
-        print(f"PASS: cross-session archive, replay, rollback, evidence, rebuild, restore, MCP; "
+        print(f"PASS {VERSION}: cross-session archive, replay, rollback, evidence, rebuild, restore, association, event moods, MCP; "
               f"multiframe-zstd={zstd}, vectors={model is not None}")
 
 

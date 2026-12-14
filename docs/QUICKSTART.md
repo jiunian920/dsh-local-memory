@@ -41,6 +41,33 @@ python -X utf8 memory.py --db runtime/demo/memory.sqlite3 --actor demo search "�
 
 文档可在开头的 `<!-- memory … -->` 注释中放 JSON 元数据。用 `--diary` 启用日记视图。用 `--event-log` 提取日志正文里 `- 【事】完成验证 ｜ 情绪：踏实｜期待` 这类标记。详情见[示例日记](../examples/diary/2026-12-01-example.md)和[现状卡样例](../examples/projects/current.md)。
 
+<a id="association"></a>
+
+## 自然联想和事件情绪
+
+先在根目录执行 `python -X utf8 quickstart.py`，再试下面的查询。相邻查询中的数字取自联想结果的 `id`。示例编号适用于新建的演示库。
+
+```sh
+python -X utf8 memory.py --db runtime/demo/memory.sqlite3 --actor demo associate "青色风筝"
+python -X utf8 memory.py --db runtime/demo/memory.sqlite3 --actor demo associate --after 1
+python -X utf8 memory.py --db runtime/demo/memory.sqlite3 --actor demo associate --before 2
+python -X utf8 memory.py --db runtime/demo/memory.sqlite3 --actor demo import-docs examples/diary --source demo-diary --diary --event-log
+python -X utf8 memory.py --db runtime/demo/memory.sqlite3 --actor demo search "幼苗" --mood 难过
+python -X utf8 memory.py --db runtime/demo/memory.sqlite3 --actor demo search "重种" --mood 开心
+```
+
+最后两个结果应指向同一篇日记的两行，`feeling.aspect` 分别为「幼苗受损」和「朋友的陪伴」。只给整篇日记标注情绪时，`mood_scope` 为 `document`。
+
+使用客户端时，下面是同一组工具的参数示例。读到的历史材料会进入客户端的对话流程，能否保留在后续上下文中由宿主决定。
+
+| 工具 | 参数 | 返回 |
+| --- | --- | --- |
+| `search_memory` | `{"query":"青色风筝","associate":true}` | 一条历史引文或 `null` |
+| `read_memory_context` | `{"id":1,"neighbor":"after"}` | 后一句或 `null` |
+| `search_memory` | `{"query":"重种","mood":"开心"}` | 带情绪范围的文档列表 |
+
+联想模式只接受 `query` 和 `associate`。相邻模式只接受 `id` 和 `neighbor`。普通检索时省略这两个新增选项。可选向量层沿用原有索引，详见[语义检索说明](ARCHITECTURE.md#retrieval)。
+
 ## 验收与排障
 
 1. 在客户端确认看到 `search_memory`、`read_memory_context` 和 `browse_memory_directory`。名称可能带宿主命名空间。

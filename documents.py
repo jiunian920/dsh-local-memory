@@ -27,9 +27,9 @@ def strings(value, width=72):
     return list(dict.fromkeys(x.strip()[:width] for x in value if isinstance(x, str) and x.strip()))[:32]
 
 
-def outside_fences(text):
+def outside_fences(text, *, numbered=False):
     fence = None
-    for line in text.splitlines():
+    for number, line in enumerate(text.splitlines(), 1):
         content = line[MARKDOWN_PREFIX.match(line).end():]
         fence_marker = re.match(r"^(`{3,}|~{3,})", content)
         if fence_marker:
@@ -39,7 +39,7 @@ def outside_fences(text):
             elif marker[0] == fence[0] and len(marker) >= len(fence) and not content[len(marker):].strip():
                 fence = None
         elif fence is None:
-            yield line, content
+            yield (number, content) if numbered else (line, content)
 
 
 def labels(line):
@@ -50,10 +50,44 @@ def labels(line):
         if explicit:
             value = value[explicit.end():].strip()
             accepting = True
-        if accepting and value in EVENT_MOODS:
-            yield value
+        names = [v.strip() for v in re.split("[，,、]", value) if v.strip() in EVENT_MOODS] if accepting else []
+        if names:
+            yield from names
         elif not explicit:
             accepting = False
+
+
+def feeling_for_event(body, mood, query):
+    """Resolve the requested feeling against one original event line at read time."""
+    best = None
+    for line, content in outside_fences(body, numbered=True):
+        if not content.startswith('【事】'):
+            continue
+        # Use the original line position even if an identical example occurs in a code block.
+        event = re.split("[｜|]", content[3:], maxsplit=1)[0].strip()
+        if not event:
+            continue
+        matched = [name for name in labels(content) if name == mood]
+        if not matched:
+            continue
+        fields = {}
+        for part in re.split("[｜|]", content)[1:]:
+            pair = re.split('[：:]', part, maxsplit=1)
+            if len(pair)==2 and pair[1].strip():
+                fields[pair[0].strip()] = pair[1].strip()
+        basis = fields.get('依据', '记录者标注')
+        if basis not in ('本人自述','本人确认','当事人原话','第三方转述','程序推测','记录者标注'):
+            basis = '记录者标注'
+        detail = {'line': line, 'labels': matched, 'aspect': fields.get('指向', event)[:100],
+                  'basis': basis, 'who': fields.get('感受者', '未注明')[:40]}
+        for key, field in [('原话','words'),('感受时间','at'),('编号','key'),('经历','episode')]:
+            if key in fields:
+                detail[field] = fields[key][:100]
+        score = sum(query[i:i+2] in event or query[i:i+2] in detail['aspect']
+                    for i in range(len(query)-1))
+        if best is None or score > best[0]:
+            best = score, content[:320], detail
+    return best
 
 
 def read_documents(root, source, diary=False, event_log=False):

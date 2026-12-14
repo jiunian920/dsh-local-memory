@@ -45,6 +45,8 @@ README.md                 阅读入口
 docs/ARCHITECTURE.md       本手册
 docs/QUICKSTART.md         演示建库与客户端配置
 quickstart.py             创建演示库与本机客户端配置
+association.py            自然联想、同源相邻引文与留白判断
+documents.py              文档导入、事件情绪与主题目录
 memory.py                 DSH 导入、规范 JSONL 导入、检索、回读、备份
 schema.sql                SQLite 表、全文索引与追加事件保护
 mcp_server.py             私有只读工具服务
@@ -152,8 +154,15 @@ python -X utf8 memory.py --db runtime/memory.sqlite3 --actor demo import-jsonl e
 |---|---|---|
 | `search_memory` | `query` 1–300 字，可选 `limit` 1–10 | 命中 ID、预览、来源、会话、角色、记录类型、时间和排序分数。工具默认排除发送尝试 |
 | `read_memory_context` | 库内 `id`，可选 `radius` 0–3 | 同来源同会话的窗口，正文合计至多 10,000 字，逐条标记截断，MCP 输出过滤发送尝试 |
+| `search_memory` 联想模式 | 仅 `query` 2–160 字和 `associate=true` | 一条带来源、会话、角色、时间、原文编号与 `excerpt` 的记录，或 `null` |
+| `read_memory_context` 相邻模式 | 仅 `id` 和 `neighbor`，取 `before` 或 `after` | 同源同会话的前一句或后一句，或 `null` |
+| `browse_memory_directory` | `view`，可选 `topic` 和 `limit` | 查看人、事、约定、日子、素材目录 |
 | `initialize` | MCP 客户端请求版本和能力 | 示例支持两种协议版本的基本工具流程。宿主应按 MCP 生命周期协商版本 |
-| `tools/list` | 标准 MCP 请求 | 只公布两项只读工具，日志与诊断留在 stderr |
+| `tools/list` | 标准 MCP 请求 | 公布三项只读工具，日志与诊断留在 stderr |
+
+联想采用独立的轻量排序。按现有 FTS5 三字符索引找候选，短线索可以回退到字面查询。先核对时间、材料类型及原文，再按双字重叠与完整短语匹配排序。没有得到可用结果且配置了本地模型时，复用已有向量，找到相似分片后按原位置核对正文并补齐句界。近似并列时可以留白，短主题出现多次会标出其中一次。具体条件和限制见[版本说明](UPDATE-2.0.0.md)。
+
+日志情绪查询先走现有文档标签，再按需解析命中文档的事件行。正文行号按入库后去掉头部元数据的正文计算。新字段沿用相同的原文编号，不额外保存第二份事件正文。
 
 历史命中应按证据使用。`transcript` 表示采集到可见对话，`summary` 表示导入的文档或人工整理资料，`spoken` 表示已确认发送的原话，`attempt` 表示尝试发出但没有充分送达证据。四类都不能单独证明记录中提及的事件确实发生。 [MCP 初始化与版本协商](https://modelcontextprotocol.io/specification/2024-11-05/basic/lifecycle)
 

@@ -110,7 +110,7 @@ def index(db, folder):
     return {"indexed": len(pending), "model_id": MODEL_ID}
 
 
-def semantic(db, query, allowed, model, params=()):
+def semantic(db, query, allowed, model, params=(), *, offsets=False):
     np = model.np
     vector = model.encode([query])[0]
     cursor = db.execute(
@@ -130,7 +130,7 @@ def semantic(db, query, allowed, model, params=()):
     results = []
     for ident,(score,start) in sorted(best.items(),key=lambda hit:hit[1][0],reverse=True)[:80]:
         snippet = db.execute("SELECT text FROM chunks WHERE message_id=? AND start=?",(ident,start)).fetchone()[0]
-        results.append((ident,score,snippet))
+        results.append((ident, score, start, snippet) if offsets else (ident, score, snippet))
     return results
 
 

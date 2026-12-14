@@ -13,6 +13,7 @@ import sys
 
 import documents
 
+VERSION = "2.0.0"
 SCHEMA = Path(__file__).with_name("schema.sql")
 FIELDS = ("source", "session", "locator", "timestamp", "role", "kind", "body", "digest")
 KINDS = {"transcript", "summary", "spoken", "attempt"}
@@ -269,6 +270,15 @@ def search(db, query, limit=5, include_attempts=False, model=None, **criteria):
             hit.update(occurred_at=meta.get("at"),mood=meta.get("mood",[]))
             if mood:
                 hit["mood_match"] = "confirmed" if mood in hit["mood"] else "candidate"
+                hit["mood_scope"] = "document"
+                if hit["mood_match"] == "confirmed" and row["role"] == "document":
+                    body = db.execute("SELECT body FROM messages WHERE id=?", (row["id"],)).fetchone()[0]
+                    event = documents.feeling_for_event(body, mood, query)
+                    if event:
+                        _, hit["preview"], hit["feeling"] = event
+                        hit["mood_scope"] = "event"
+                        if hit["feeling"]["basis"] in ("第三方转述", "程序推测"):
+                            hit["mood_match"] = "candidate"
                 if hit["mood_match"]=="candidate":
                     hit["suggested_mood"]=meta.get("mood_candidates",[])
             result.append(hit)
@@ -393,6 +403,7 @@ def backup(db, directory):
 
 def cli():
     parser = argparse.ArgumentParser()
+    parser.add_argument("--version", action="version", version=VERSION)
     parser.add_argument("--db", type=Path, required=True)
     parser.add_argument("--actor", required=True)
     commands = parser.add_subparsers(dest="cmd", required=True)
@@ -429,6 +440,12 @@ def cli():
     p = commands.add_parser("context")
     p.add_argument("id", type=int)
     p.add_argument("--radius", type=int, default=2)
+    p = commands.add_parser("associate", help="Recall one historical quote or an adjacent turn")
+    cue = p.add_mutually_exclusive_group(required=True)
+    cue.add_argument("query", nargs="?")
+    cue.add_argument("--before", type=int)
+    cue.add_argument("--after", type=int)
+    p.add_argument("--model", type=Path)
     p = commands.add_parser("policy")
     p.add_argument("id", type=int)
     p.add_argument("--pinned", action="store_true")
@@ -468,6 +485,20 @@ def cli():
                     model = Embedder(args.model)
                 result = search(db, args.query, args.limit, args.include_attempts, model,
                                 topic=args.topic,date_from=args.date_from,date_to=args.date_to,mood=args.mood,diary=args.diary)
+        elif args.cmd == "associate":
+            import association
+            with db:
+                db.execute("BEGIN")
+                if args.query is not None:
+                    model = None
+                    if args.model:
+                        from vectors import Embedder
+                        model = Embedder(args.model)
+                    result = association.find(db, args.query, model)
+                elif args.before is not None:
+                    result = association.adjacent(db, args.before, "before")
+                else:
+                    result = association.adjacent(db, args.after, "after")
         elif args.cmd == "context":
             result = context(db, args.id, args.radius)
         elif args.cmd == "policy":
