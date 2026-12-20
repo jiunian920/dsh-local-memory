@@ -7,10 +7,73 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 
 from memory import VERSION
 
 HERE = Path(__file__).resolve().parent
+
+
+def verify_watch(root, db, python, run, zstd):
+    directory = root / "watched-documents"
+    directory.mkdir()
+    document = directory / "notes.md"
+    document.write_text("紫贝壳试验笔记", encoding="utf-8")
+    log = root / ("watch.jsonl.zstd" if zstd else "watch.jsonl")
+    encode = str.encode
+    if zstd:
+        import zstandard
+        encoder = zstandard.ZstdCompressor()
+        encode = lambda text: encoder.compress(text.encode())
+
+    def event(marker, ident, source=None):
+        data = {"role": "user", "id": ident, "content": marker}
+        if source:
+            data["source"] = {"kind": source}
+        return json.dumps({"type": "user/message", "data": data}) + "\n"
+
+    header = {"type": "session", "id": "watch-session", "version": 4, "agentPreset": "demo-private"}
+    original = encode(json.dumps(header) + "\n" + event("金丝雀同步初始", "old"))
+    log.write_bytes(original)
+    source = ("import-dsh", log, "--source", "watch-dsh", "--session", header["id"],
+              "--preset", header["agentPreset"])
+    command = [*python, "memory.py", "--db", str(db), "--actor", "demo"]
+    stderr = root / "watch-stderr"
+
+    def await_result(action):
+        deadline = time.monotonic() + 12
+        while time.monotonic() < deadline:
+            if result := action():
+                return result
+            time.sleep(0.1)
+        raise TimeoutError("watch did not observe the expected transition")
+
+    with stderr.open("wb") as errors:
+        processes = [
+            subprocess.Popen([*command, *map(str, args), "--watch"], cwd=HERE,
+                             stdout=subprocess.DEVNULL, stderr=errors)
+            for args in (source, ("import-docs", directory, "--source", "watch-docs"))
+        ]
+        try:
+            doc_id = await_result(lambda: run("search", "紫贝壳试验笔记"))[0]["id"]
+            old_id = await_result(lambda: run("search", "金丝雀同步初始"))[0]["id"]
+            appended = event("珊瑚藤刚刚写入", "new")
+            with log.open("ab") as stream:
+                stream.write(encode(appended + "{\n"))
+            await_result(lambda: b"invalid JSON" in stderr.read_bytes())
+            assert not run("search", "珊瑚藤刚刚写入")
+            log.write_bytes(original + encode(appended + event("旧引文不能再归档", "hint", "desktop-recall-auto")))
+            document.write_text("青石板试验笔记", encoding="utf-8")
+            assert await_result(lambda: run("search", "珊瑚藤刚刚写入"))[0]["session"] == "watch-session"
+            assert await_result(lambda: run("search", "青石板试验笔记"))[0]["id"] == doc_id
+            assert run("search", "金丝雀同步初始")[0]["id"] == old_id
+            assert not run("search", "旧引文不能再归档")
+        finally:
+            for process in processes:
+                if process.poll() is None:
+                    process.terminate()
+                process.wait(timeout=5)
+    assert run(*source)["duplicate"] == 2
 
 
 def verify(model, zstd):
@@ -148,8 +211,9 @@ def verify(model, zstd):
         assert json.loads(packets[6]["result"]["content"][0]["text"])[0]["feeling"] == happy["feeling"]
         assert packets[7]["error"]["code"] == -32602
         assert json.loads(packets[2]["result"]["content"][0]["text"])[0]["session"] == "demo-session-a"
+        verify_watch(root, db, python, run, zstd)
         print(f"PASS {VERSION}: cross-session archive, replay, rollback, evidence, rebuild, restore, association, event moods, MCP; "
-              f"multiframe-zstd={zstd}, vectors={model is not None}")
+              f"sync watch, multiframe-zstd={zstd}, vectors={model is not None}")
 
 
 if __name__ == "__main__":

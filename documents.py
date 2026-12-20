@@ -90,16 +90,23 @@ def feeling_for_event(body, mood, query):
     return best
 
 
-def read_documents(root, source, diary=False, event_log=False):
+def document_paths(root):
     root = root.resolve(strict=True)
     if not root.is_dir():
         raise ValueError("document source must be a directory")
-    from memory import redact
     for path in sorted(root.rglob("*")):
         if not path.is_file() or path.is_symlink() or not path.resolve().is_relative_to(root):
             continue
         if path.suffix.lower() not in (".md", ".txt") or path.name.startswith("_") or "模板" in path.name:
             continue
+        yield path
+
+
+def read_documents(root, source, diary=False, event_log=False):
+    from memory import redact
+
+    root = root.resolve(strict=True)
+    for path in document_paths(root):
         text = redact(path.read_text(encoding="utf-8-sig"))
         header = HEADER.match(text)
         meta = json.loads(header[1]) if header else {}

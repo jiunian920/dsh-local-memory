@@ -10,10 +10,11 @@ from pathlib import Path
 import re
 import sqlite3
 import sys
+import time
 
 import documents
 
-VERSION = "2.0.0"
+VERSION = "2.0.0-preview.2"
 SCHEMA = Path(__file__).with_name("schema.sql")
 FIELDS = ("source", "session", "locator", "timestamp", "role", "kind", "body", "digest")
 KINDS = {"transcript", "summary", "spoken", "attempt"}
@@ -124,10 +125,13 @@ def records(handle):
 def open_log(path):
     if path.suffix.lower() == ".zstd":
         import zstandard
-        with path.open("rb") as raw:
-            with zstandard.ZstdDecompressor().stream_reader(raw, read_across_frames=True) as reader:
-                with io.TextIOWrapper(reader, encoding="utf-8-sig") as stream:
-                    yield stream
+        try:
+            with path.open("rb") as raw:
+                with zstandard.ZstdDecompressor().stream_reader(raw, read_across_frames=True) as reader:
+                    with io.TextIOWrapper(reader, encoding="utf-8-sig") as stream:
+                        yield stream
+        except zstandard.ZstdError as exc:
+            raise ValueError("unable to decode the Zstandard log") from exc
     else:
         with path.open(encoding="utf-8-sig") as stream:
             yield stream
@@ -162,6 +166,11 @@ def dsh_rows(handle, source, wanted, preset):
         msg = data.get("message", data)
         if msg.get("role", role) != role:
             raise ValueError(f"message role does not match event at line {line}")
+        origin = msg.get("source") or data.get("source")
+        if role == "user" and isinstance(origin, dict) and origin.get("kind") in (
+            "desktop-recall-auto", "desktop-recall-public"
+        ):
+            continue
         loc = msg.get("id")
         if loc is not None and loc != "":
             locator = f"id:{loc}"
@@ -239,6 +248,50 @@ def ingest(db, entries):
         for row in entries:
             stats[add(db, row)] += 1
     return stats
+
+
+def import_rows(args):
+    if args.cmd == "import-docs":
+        yield from documents.read_documents(args.directory, label(args.source), args.diary, args.event_log)
+    else:
+        with open_log(args.file) as stream:
+            if args.cmd == "import-dsh":
+                yield from dsh_rows(stream, args.source, args.session, args.preset)
+            else:
+                yield from (row for _, row in records(stream))
+
+
+def import_signature(args):
+    paths = documents.document_paths(args.directory) if args.cmd == "import-docs" else [args.file]
+    items = []
+    for path in paths:
+        stat = path.stat()
+        items.append((path, stat.st_ino, stat.st_size, stat.st_mtime_ns))
+    return tuple(items)
+
+
+def stable_import(args, signature):
+    yield from import_rows(args)
+    if import_signature(args) != signature:
+        raise ValueError("source changed during import; retrying")
+
+
+def watch_import(db, args):
+    label(args.source)
+    previous = None
+    try:
+        while True:
+            try:
+                signature = import_signature(args)
+                if signature != previous:
+                    stats = ingest(db, stable_import(args, signature))
+                    previous = signature
+                    print(json_text({"synchronized_at": now().isoformat(), **stats}), flush=True)
+            except (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error) as exc:
+                print(f"Sync pending: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+            time.sleep(3)
+    except KeyboardInterrupt:
+        return
 
 
 def like_pattern(query):
@@ -416,11 +469,13 @@ def cli():
             p.add_argument("--source", required=True)
             p.add_argument("--session", required=True)
             p.add_argument("--preset")
+            p.add_argument("--watch", action="store_true", help="Reimport this selected log when it changes")
     p = commands.add_parser("import-docs")
     p.add_argument("directory", type=Path)
     p.add_argument("--source",required=True)
     p.add_argument("--diary",action="store_true")
     p.add_argument("--event-log",action="store_true")
+    p.add_argument("--watch", action="store_true", help="Reimport this selected directory when it changes")
     p = commands.add_parser("topics")
     p.add_argument("file",type=Path)
     p = commands.add_parser("directory")
@@ -462,14 +517,11 @@ def cli():
     writable = args.cmd in ("upgrade", "index", "rebuild", "policy", "import-jsonl", "import-dsh", "import-docs", "topics")
     with closing(open_db(args.db,args.actor,writable,args.cmd=="init",
                          legacy_read=args.cmd in ("backup","check"))) as db:
-        if args.cmd in ("import-jsonl", "import-dsh"):
-            with open_log(args.file) as stream:
-                entries = (row for _, row in records(stream)) if args.cmd == "import-jsonl" else dsh_rows(
-                    stream, args.source, args.session, args.preset
-                )
-                result = ingest(db, entries)
-        elif args.cmd == "import-docs":
-            result = ingest(db, documents.read_documents(args.directory,label(args.source),args.diary,args.event_log))
+        if args.cmd in ("import-jsonl", "import-dsh", "import-docs"):
+            if getattr(args, "watch", False):
+                watch_import(db, args)
+                return
+            result = ingest(db, import_rows(args))
         elif args.cmd == "topics":
             result = documents.import_topics(db,args.file)
         elif args.cmd == "directory":

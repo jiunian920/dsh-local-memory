@@ -41,6 +41,21 @@ python -X utf8 memory.py --db runtime/demo/memory.sqlite3 --actor demo search "�
 
 文档可在开头的 `<!-- memory … -->` 注释中放 JSON 元数据。用 `--diary` 启用日记视图。用 `--event-log` 提取日志正文里 `- 【事】完成验证 ｜ 情绪：踏实｜期待` 这类标记。详情见[示例日记](../examples/diary/2026-12-01-example.md)和[现状卡样例](../examples/projects/current.md)。
 
+<a id="sync"></a>
+
+## 持续同步选定来源
+
+先用演示库和样本路径测试。实际使用时，把参数换成有权导入的本机日志或文档目录，并沿用已有库的 `--actor` 和 `--source`。监听日志时，一并核对文件头里的会话 ID 和预设。
+
+```sh
+python -X utf8 memory.py --db runtime/demo/memory.sqlite3 --actor demo import-dsh examples/session-a.jsonl --source desktop --session demo-session-a --preset demo-private --watch
+python -X utf8 memory.py --db runtime/demo/memory.sqlite3 --actor demo import-docs examples/diary --source demo-diary --diary --event-log --watch
+```
+
+两条命令分别在各自的终端运行。进程每约三秒检查一次选定来源。源文件变化后按原导入规则写入，事务提交后全文检索即可看见记录。遇到尚在写入或解析失败的文件，本轮回滚，之后重试。终端会记录成功提交时间或错误。压缩 DSH 日志仍需安装 [压缩支持依赖](../requirements-dsh.txt)，可选向量索引用原来的 `index` 命令重建或补写。
+
+按 **Ctrl+C** 停止监听。已有记录和索引可继续使用。每个 `import-dsh --watch` 只关注指定日志；打开另一场 DSH 会话后，按新会话的日志路径和 ID 另行启动。删除源文件不会删除已归档的记录。
+
 <a id="association"></a>
 
 ## 自然联想和事件情绪

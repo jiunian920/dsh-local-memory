@@ -41,7 +41,7 @@ def main():
         payload = {"mcpServers": {"local-memory": config}}
         (DEMO / name).write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
-    print(f"SQLite MCP Memory v{VERSION} · 演示库：{DATABASE}")
+    print(f"来时路 v{VERSION} · 演示库：{DATABASE}")
     if quote:
         print(f"自然联想 · #{quote['id']} · {quote['role']} · {quote['session']} · {quote['excerpt']}")
     print(f"本次新增 {stats['inserted']} 条，跳过重复 {stats['duplicate']} 条。")
