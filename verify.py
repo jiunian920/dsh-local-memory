@@ -1,6 +1,7 @@
 
 """Use a fresh temporary directory and fictional fixtures to verify reconstruction."""
 import argparse
+from contextlib import closing
 import hashlib
 import json
 from pathlib import Path
@@ -9,7 +10,7 @@ import sys
 import tempfile
 import time
 
-from memory import VERSION
+from memory import VERSION, ingest, open_db, search
 
 HERE = Path(__file__).resolve().parent
 
@@ -76,7 +77,70 @@ def verify_watch(root, db, python, run, zstd):
     assert run(*source)["duplicate"] == 2
 
 
-def verify(model, zstd):
+def verify_lexical(root):
+    def record(i, body, topic="home", kind="transcript"):
+        return dict(source="test", session="test", locator=str(i), body=body,
+                    role="user", kind=kind, details={"topics": [topic]})
+
+    with closing(open_db(root / "scope.sqlite3", "demo", create=True)) as db:
+        ingest(db, [record(1, "茶杯放在窗边。"), record(2, "窗边摆着青瓷花瓶。"),
+                    record(3, "后来把青瓷花瓶换到阳台。")])
+        assert search(db, "茶杯是什么颜色？")[0]["id"] == 1
+        assert not search(db, "马车是什么颜色？")
+        queries = ["青瓷花瓶", "之前青瓷花瓶放在什么地方？", "茶杯是什么颜色？"]
+        expected = [[row["id"] for row in search(db, q, topic="home")] for q in queries]
+        assert all(expected)
+        ingest(db, [record(i, f"茶杯是绿色，青瓷花瓶放在窗边。{i}", topic="work") for i in range(4, 180)])
+        ingest(db, [record(180, "茶杯是什么颜色？", kind="attempt")])
+        assert expected == [[row["id"] for row in search(db, q, topic="home")] for q in queries]
+
+
+def verify_sync(root, db, python, run, model):
+    sessions = root / "sessions"
+    sessions.mkdir()
+    source = dict(type="dsh", source="desk", directory="sessions", workspace=".", preset="private")
+    config = root / "sync.json"
+    config.write_text(json.dumps({"actor": "demo", "sources": [source]}), encoding="utf-8")
+
+    def write_session(name, preset="private", cwd=root):
+        folder = sessions / name
+        folder.mkdir()
+        lines = [dict(type="session", version=4, id=name, agentPreset=preset, cwd=str(cwd))]
+        for role, origin, text in [
+            ("user", "user", name + " 海盐灯塔放在窗边。"),
+            ("user", "desktop-recall-auto", "引文过滤"),
+            ("assistant", None, "私人回复标记"),
+            ("user", "qq-direct", "外部会话标记"),
+            ("assistant", None, "外部回复标记"),
+        ]:
+            data = dict(id=str(len(lines)), role=role, content=text)
+            if origin:
+                data["source"] = {"kind": origin}
+            lines.append({"type": role + "/message", "time": "2025-02-01T08:00:00Z", "data": data})
+        (folder / "session.v4.jsonl").write_text("".join(json.dumps(row) + "\n" for row in lines), encoding="utf-8")
+
+    write_session("session-first")
+    write_session("session-foreign", preset="other")
+    write_session("session-elsewhere", cwd=sessions)
+    command = [*python, "memory.py", "--db", str(db), "--actor", "demo", "sync", str(config), "--once"]
+    if model:
+        command += ["--model", str(model)]
+    before = run("check")["messages"]
+    subprocess.run(command, cwd=HERE, check=True, stdout=subprocess.PIPE, timeout=30)
+    assert run("check")["messages"] == before + 2
+    write_session("session-second")
+    subprocess.run(command, cwd=HERE, check=True, stdout=subprocess.PIPE, timeout=30)
+    assert run("check")["messages"] == before + 4
+    with closing(open_db(db, "demo")) as connection:
+        rows = connection.execute("SELECT session,body FROM messages WHERE source='desk'").fetchall()
+        assert {row["session"] for row in rows} == {"session-first", "session-second"}
+        assert all("海盐灯塔" in row["body"] or row["body"] == "私人回复标记" for row in rows)
+        if model:
+            assert connection.execute("SELECT count(*) FROM chunks c JOIN messages m ON m.id=c.message_id "
+                                      "WHERE m.source='desk' AND c.vector IS NOT NULL").fetchone()[0] == 4
+
+
+def verify(model, zstd, desktop=False):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         db = root / "new.sqlite3"
@@ -104,7 +168,11 @@ def verify(model, zstd):
             compressed.write_bytes(b"".join(encoder.compress(line) for line in session_b.read_bytes().splitlines(keepends=True)))
             session_b = compressed
         assert run("import-dsh", session_b, "--source", "desktop", "--session", "demo-session-b")["inserted"] == 2
+        for question in ("你还记得青色风筝那次约定吗？", "之前说好每周几检查离线备份？", "我们之前约定的验收用语是什么？"):
+            assert run("search", question)[0]["id"] == 1
         assert run("import-jsonl", "examples/normalized.jsonl")["inserted"] == 2
+        # The summary also contains “检查离线备份”. Keep the original agreement in the first two hits.
+        assert 1 in [hit["id"] for hit in run("search", "之前说好每周几检查离线备份？", "--limit", 2)]
         assert run("search", "风筝")[0]["id"] == 1
         assert run("search", "青色风筝")[0]["session"] == "demo-session-a"
         assert not run("search", "工具输出哨兵")
@@ -185,7 +253,7 @@ def verify(model, zstd):
             {"method": "notifications/initialized"},
             {"id": 2, "method": "tools/list"},
             {"id": 3, "method": "tools/call",
-             "params": {"name": "search_memory", "arguments": {"query": "青色风筝"}}},
+             "params": {"name": "search_memory", "arguments": {"query": "你还记得青色风筝那次约定吗？"}}},
             {"id": 4, "method": "tools/call",
              "params": {"name": "read_memory_context", "arguments": {"id": 1}}},
             {"id": 5, "method": "tools/call",
@@ -212,13 +280,18 @@ def verify(model, zstd):
         assert packets[7]["error"]["code"] == -32602
         assert json.loads(packets[2]["result"]["content"][0]["text"])[0]["session"] == "demo-session-a"
         verify_watch(root, db, python, run, zstd)
+        verify_lexical(root)
+        verify_sync(root, db, python, run, model)
+        if desktop:
+            subprocess.run(["node", "verify_desktop.mjs", sys.executable, str(db)], cwd=HERE, check=True, timeout=15)
         print(f"PASS {VERSION}: cross-session archive, replay, rollback, evidence, rebuild, restore, association, event moods, MCP; "
-              f"sync watch, multiframe-zstd={zstd}, vectors={model is not None}")
+              f"scoped lexical, sync watch, multiframe-zstd={zstd}, vectors={model is not None}, desktop={desktop}")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--model", type=Path)
     parser.add_argument("--zstd", action="store_true")
+    parser.add_argument("--desktop", action="store_true", help="Replay DSH event hooks with Node.js")
     options = parser.parse_args()
-    verify(options.model.resolve() if options.model is not None else None, options.zstd)
+    verify(options.model.resolve() if options.model is not None else None, options.zstd, options.desktop)

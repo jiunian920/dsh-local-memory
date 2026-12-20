@@ -1,0 +1,12 @@
+# Optional DSH private desktop plugin. Match source, actor, workspace and preset to your sync config.
+- insert:
+    - id: laishilu-desktop-recall
+      name: 'file:///absolute/path/to/desktop-recall.mjs'
+      config:
+        enabled: false
+        python: '<absolute-path-to-python>'
+        db: '<absolute-path-to-memory.sqlite3>'
+        actor: 'demo'
+        source: 'desktop'
+        agentPreset: 'demo-private'
+        cwd: '<absolute-path-to-private-workspace>'

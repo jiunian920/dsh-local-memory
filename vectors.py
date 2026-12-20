@@ -83,31 +83,46 @@ class Embedder:
         return (output / np.maximum(np.linalg.norm(output, axis=1, keepdims=True), 1e-9)).astype("<f4")
 
 
-def index(db, folder):
+def index_batch(db, model, before=None):
+    """Compute outside the write transaction. A replaced chunk must keep its new contents."""
     from memory import writer
 
-    model = Embedder(folder)
+    bound = "" if before is None else " AND rowid < ?"
+    params = (MODEL_ID,) if before is None else (MODEL_ID, before)
+    batch = db.execute(
+        "SELECT rowid,message_id,start,text,digest FROM chunks WHERE (vector IS NULL OR model_id IS NOT ?)"
+        + bound + " ORDER BY rowid DESC LIMIT 24", params
+    ).fetchall()
+    if not batch:
+        return 0, None
+
+    cache = {}
+    for key in {row["digest"] for row in batch}:
+        prior = db.execute("SELECT vector FROM chunks WHERE model_id=? AND digest=? "
+                           "AND vector IS NOT NULL LIMIT 1", (MODEL_ID, key)).fetchone()
+        if prior:
+            cache[key] = prior[0]
+    unknown = {r["digest"]: r["text"] for r in batch if r["digest"] not in cache}
+    if unknown:
+        cache.update((key, value.tobytes()) for key, value in zip(unknown, model.encode(list(unknown.values()))))
     with writer(db):
-        pending = db.execute(
-            "SELECT message_id,start,text,digest FROM chunks WHERE vector IS NULL OR model_id IS NOT ? "
-            "ORDER BY message_id,start", (MODEL_ID,)
-        ).fetchall()
-        for offset in range(0, len(pending), 24):
-            batch = pending[offset:offset + 24]
-            cache = {}
-            for key in {row["digest"] for row in batch}:
-                prior = db.execute("SELECT vector FROM chunks WHERE model_id=? AND digest=? "
-                                   "AND vector IS NOT NULL LIMIT 1",(MODEL_ID,key)).fetchone()
-                if prior:
-                    cache[key] = prior[0]
-            unknown = {r["digest"]: r["text"] for r in batch if r["digest"] not in cache}
-            if unknown:
-                cache.update((key, value.tobytes()) for key, value in zip(unknown, model.encode(list(unknown.values()))))
-            db.executemany(
-                "UPDATE chunks SET vector=?,model_id=? WHERE message_id=? AND start=?",
-                ((cache[r["digest"]], MODEL_ID, r["message_id"], r["start"]) for r in batch),
-            )
-    return {"indexed": len(pending), "model_id": MODEL_ID}
+        written = db.executemany(
+            "UPDATE chunks SET vector=?,model_id=? WHERE message_id=? AND start=? AND digest=? "
+            "AND (vector IS NULL OR model_id IS NOT ?)",
+            ((cache[r["digest"]], MODEL_ID, r["message_id"], r["start"], r["digest"], MODEL_ID) for r in batch),
+        ).rowcount
+    return written, batch[-1]["rowid"]
+
+
+def index(db, folder):
+    model = Embedder(folder)
+    indexed = 0
+    before = None
+    while True:
+        written, before = index_batch(db, model, before)
+        indexed += written
+        if before is None:
+            return {"indexed": indexed, "model_id": MODEL_ID}
 
 
 def semantic(db, query, allowed, model, params=(), *, offsets=False):
@@ -120,7 +135,10 @@ def semantic(db, query, allowed, model, params=(), *, offsets=False):
     )
     best = {}
     while rows := cursor.fetchmany(VECTOR_BATCH_SIZE):
-        matrix = np.vstack([np.frombuffer(row["vector"],dtype="<f4") for row in rows])
+        width = len(vector) * np.dtype("<f4").itemsize
+        if any(len(row["vector"]) != width for row in rows):
+            raise ValueError("vector size does not match the embedding model")
+        matrix = np.frombuffer(b"".join(row["vector"] for row in rows), dtype="<f4").reshape(len(rows), len(vector))
         similarities = np.einsum("ij,j->i",matrix,vector)
         for index in np.flatnonzero(similarities >= 0.25):
             row = rows[int(index)]

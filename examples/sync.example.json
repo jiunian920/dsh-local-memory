@@ -1,0 +1,23 @@
+{
+  "actor": "demo",
+  "sources": [
+    {
+      "type": "dsh",
+      "source": "desktop",
+      "directory": "../runtime/demo/sessions",
+      "preset": "demo-private",
+      "workspace": "../runtime/demo"
+    },
+    {
+      "type": "diary",
+      "source": "demo-diary",
+      "directory": "diary",
+      "event_log": true
+    },
+    {
+      "type": "documents",
+      "source": "demo-project",
+      "directory": "projects"
+    }
+  ]
+}

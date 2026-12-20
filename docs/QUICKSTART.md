@@ -45,6 +45,37 @@ python -X utf8 memory.py --db runtime/demo/memory.sqlite3 --actor demo search "�
 
 ## 持续同步选定来源
 
+### 在新会话中继续归档
+
+先运行 `quickstart.py`，它会在演示目录生成带虚构会话和本机工作目录标记的两份日志。运行下面的命令检查一次，首次会补入示例日记和项目资料。再运行时应识别为重复记录。
+
+```sh
+python -X utf8 memory.py --db runtime/demo/memory.sqlite3 --actor demo sync examples/sync.example.json --once
+```
+
+使用自己的数据时，把 [同步配置](../examples/sync.example.json) 复制到仓库根目录的 `sync.json`，修改身份和路径，移除不用的来源。相对路径以配置文件所在目录为起点。每个身份使用独立数据库，旧库沿用原来的 `actor` 和来源标签。
+
+| 配置 | 用途 |
+|---|---|
+| `actor` | 和命令行、数据库中的身份一致。示例使用 `demo`，下面以 `personal` 为例。 |
+| `sources[].source` | 稳定且唯一的来源标签，如 `desktop`。重复导入同一档案时保持一致。 |
+| `type: dsh` | `directory` 指向选定的私有会话目录。程序递归检查 `session.v*.jsonl` 和 `session.v*.jsonl.zstd`。文件头中的 `cwd` 和 `agentPreset` 必须与配置的 `workspace` 和 `preset` 相符。选择专属工作区和私人预设。 |
+| `type: diary` 或 `documents` | `directory` 指向授权的日记或资料目录。可用 `event_log: true` 解析事件标记。 |
+
+只在首次建库时运行第一行。先检查一轮的输出，再启动持续同步。最后一行会一直运行到按下 **Ctrl+C**。
+
+```sh
+python -X utf8 memory.py --db runtime/personal.sqlite3 --actor personal init
+python -X utf8 memory.py --db runtime/personal.sqlite3 --actor personal sync sync.json --once
+python -X utf8 memory.py --db runtime/personal.sqlite3 --actor personal sync sync.json
+```
+
+每轮约三秒检查一次变化。一个文件损坏时，该文件本轮回滚并在下轮重试，其他文件可以继续同步。以成功提交的条数核对导入结果，`files_checked` 包含因工作目录或预设不符而跳过的文件。配置改完后重启同步进程。希望登录时启动，可把最后一条命令交给系统计划任务，使用解释器、脚本、数据库和配置的绝对路径，并保留一份运行日志。
+
+压缩日志需要 `python -m pip install -r requirements-dsh.txt`。如果已经准备好[语义模型](ARCHITECTURE.md#retrieval)，在同步命令末尾加 `--model models/minilm`。每轮先提交原文和全文索引，再按分片写入顺序从新到旧补最多 24 条向量。首次积压较多时，可另行执行 `index --model models/minilm` 补齐。读取时也要为 MCP 或 `search` 指定同一模型目录。
+
+### 仅关注一份日志或一个目录
+
 先用演示库和样本路径测试。实际使用时，把参数换成有权导入的本机日志或文档目录，并沿用已有库的 `--actor` 和 `--source`。监听日志时，一并核对文件头里的会话 ID 和预设。
 
 ```sh
@@ -52,9 +83,20 @@ python -X utf8 memory.py --db runtime/demo/memory.sqlite3 --actor demo import-ds
 python -X utf8 memory.py --db runtime/demo/memory.sqlite3 --actor demo import-docs examples/diary --source demo-diary --diary --event-log --watch
 ```
 
-两条命令分别在各自的终端运行。进程每约三秒检查一次选定来源。源文件变化后按原导入规则写入，事务提交后全文检索即可看见记录。遇到尚在写入或解析失败的文件，本轮回滚，之后重试。终端会记录成功提交时间或错误。压缩 DSH 日志仍需安装 [压缩支持依赖](../requirements-dsh.txt)，可选向量索引用原来的 `index` 命令重建或补写。
+两条命令可以分别在各自的终端运行，均支持加上 `--model` 自动补写向量。每个来源只需选择一种同步方式。
 
 按 **Ctrl+C** 停止监听。已有记录和索引可继续使用。每个 `import-dsh --watch` 只关注指定日志；打开另一场 DSH 会话后，按新会话的日志路径和 ID 另行启动。删除源文件不会删除已归档的记录。
+
+<a id="desktop-recall"></a>
+
+## 在 DSH 私人桌面开启自动联想
+
+1. 先完成上面的归档与查询验证。在支持 Cordis、`session/event` 和 `agent/pre-step` 的 DSH 宿主中，把 [插件样例](../examples/desktop-recall.example.yml) 合并到已备份的私人配置。插件文件使用绝对文件 URL，路径含空格或中文时可用 Python 的 `Path.resolve().as_uri()` 转换。
+2. 填好 Python、数据库和工作目录的绝对路径。核对 `actor`、`source`、`agentPreset`、`cwd`，分别对应同步身份、桌面来源、预设与工作区。只选专属私人桌面来源。把 `enabled` 改成 `true` 并重载配置。关闭时改回 `false` 并重载。
+3. 用一条半小时前的虚构旧约定试问。插件只在匹配的桌面新回合开始时筛选，跳过混合输入、非桌面唤醒和子会话。它会参考当前消息及最近两条有效输入。候选有歧义、等待超过 250 毫秒或线索不足时留白。引用会标出日期、说话方和编号，也可能被在线宿主传给模型。
+4. 平常按相关程度抽样，命中后冷却 5–10 个有效回合。再次遇到明确的纠错线索时可以提前提示。插件在库旁的 `*.recent.json` 里保存指纹和时间，尽量在 24 小时内避免重复。目录不可写时仅在内存中去重。
+
+只读 MCP 和桌面自动提示可以分别使用。普通检索可查询刚提交的内容，自动提示只选已有一段时间的私人对话，最长 30 字。外部消息桥和多人共享的会话需要各自的授权与来源控制。
 
 <a id="association"></a>
 

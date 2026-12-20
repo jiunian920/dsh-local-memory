@@ -1,6 +1,5 @@
 
 # 来时路架构与复建手册
-## 架构、实现与从零复建手册
 
 面向 DSH 用户、部署者和接手开发的智能体
 
@@ -48,10 +47,15 @@ quickstart.py             创建演示库与本机客户端配置
 association.py            自然联想、同源相邻引文与留白判断
 documents.py              文档导入、事件情绪与主题目录
 memory.py                 DSH 导入、规范 JSONL 导入、检索、回读、备份
+lexical.py                词法检索、短对象补找和范围内排序
+sync_sources.py           选定工作区的新会话和文档同步
+desktop-recall.mjs        可选的 DSH 私人桌面回合插件
+auto_recall.py            自动提示使用的本机只读查询
 schema.sql                SQLite 表、全文索引与追加事件保护
 mcp_server.py             私有只读工具服务
 vectors.py                可选模型下载、校验、索引和语义召回
 verify.py                 用虚构数据的端到端自检
+verify_desktop.mjs        模拟 DSH 桌面回合的插件自检
 requirements-dsh.txt      仅压缩 DSH 日志需要
 requirements-vectors.txt  可选语义依赖
 examples/                 虚构会话、规范记录与 DSH 配置样例
@@ -204,7 +208,7 @@ python -X utf8 memory.py --db runtime/memory.sqlite3 --actor demo import-jsonl e
 ### 5.1 基础检索
 
 1. 首先按已授权的档案范围读取。限制查询长度和返回条数。参考实现只拼接由程序决定的 SQL 条件，查询本身以参数传入。
-2. 对三字及以上的查询，FTS5 trigram 按连续字符构建候选。程序以转义后的短语调用 `MATCH` 并按内置 `rank` 排序。没有候选或短词不足三字时，用转义后的 `LIKE` 字面匹配。较大的库里 LIKE 回退可能扫描正文，控制查询范围和频率。 [SQLite FTS5 和 trigram](https://sqlite.org/fts5.html#the_trigram_tokenizer)
+2. 对三字及以上的查询，FTS5 trigram 先查完整短语。没有候选或不足三字时，用转义后的 `LIKE` 字面匹配。精确候选少于五条时，长问句还会抽取连续三字线索，按范围内的词频和问句覆盖率最多补十条。可用三字线索不足时会尝试二字对象。受限检索只用可见记录统计词频、排序和截断。短词回退有时需要扫描正文。 [SQLite FTS5 和 trigram](https://sqlite.org/fts5.html#the_trigram_tokenizer)
 3. 按每个检索通道的一基名次做 RRF。令 `r_j` 为该记录在通道 `j` 的名次，基础分 `RRF = Σ 1 / (60 + r_j)`，没有进榜的通道贡献零。随后乘以 `1 + 0.15 × importance × decay`。固定记录的 `decay = 1`，普通记录为 `max(0.1, 2^(-age_days/half_life_days))`。默认半衰期 90 天。这些是排序初值，未做面向所有语料的调优。 [Cormack、Clarke、Büttcher 的 RRF 原始论文](https://cormack.uwaterloo.ca/cormacksigir09-rrf.pdf)
 4. 现行设计按内容指纹做展示去重。参考实现保留角色和证据类型差异，以免把相同文字的用户原话和助手转述合成一条。去重仅影响结果展示。固定标记提升候选排序，仍需先匹配才能被召回。
 5. 以命中 ID 回读同一 `source + session`。排序先按标准化时间，参考实现同时间或缺失时间使用库内 ID 稳定排序。总窗口受半径和字符预算限制。向上下文放入模型前可再做上限裁剪。碰到截断时依查询缩小半径或从导出文件核对。
@@ -357,7 +361,7 @@ DSH 跨会话复建不依赖此扩展。基础库、只读接口和双会话验�
 | 独立向量数据库加 RAG | 大规模语料或已有集中检索运维 | 大库检索可更高效。需要额外服务、权限和同步设计，仍需安排原文追溯 |
 | SQLite 原文加全文和可选向量 | 单机使用，跨会话连续性和可验证性都重要 | 增加数据导入和宿主接线工作，适合作为可逐层扩展的本地基础 |
 
-当前支持可取得的文本历史、稳定去重、可解释回读、局部排序与一致性快照。系统没有默认恢复未导出的云端历史、自动证明事实、图谱推理、完整媒体归档、跨机实时同步或经过基准验证的召回率。参考实现也没有安装 DSH 插件、写入宿主预设、自动调度导入或附带 QQ 适配服务。
+当前支持可取得的文本历史、稳定去重、可解释回读、局部排序与一致性快照。同步进程和 DSH 桌面插件按需启用。云端历史导出、跨机同步、登录自启和消息桥接线由部署环境负责。
 
 <a id="references"></a>
 

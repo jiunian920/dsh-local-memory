@@ -10,11 +10,11 @@ from pathlib import Path
 import re
 import sqlite3
 import sys
-import time
 
 import documents
+from lexical import lexical_channel
 
-VERSION = "2.0.0-preview.2"
+VERSION = "2.0.0-preview.3"
 SCHEMA = Path(__file__).with_name("schema.sql")
 FIELDS = ("source", "session", "locator", "timestamp", "role", "kind", "body", "digest")
 KINDS = {"transcript", "summary", "spoken", "attempt"}
@@ -149,15 +149,27 @@ def visible_text(content):
     )
 
 
-def dsh_rows(handle, source, wanted, preset):
+def dsh_rows(handle, source, wanted, preset, *, workspace=None):
     entries = records(handle)
     _, header = next(entries, (0, {}))
     if header.get("type") != "session" or header.get("version") not in (2, 3, 4):
         raise ValueError("expected a DSH v2/v3/v4 session header")
+    if workspace is not None:
+        cwd = header.get("cwd")
+        if not isinstance(cwd, str) or not Path(cwd).is_absolute() or Path(cwd).resolve() != workspace:
+            return
+        if header.get("agentPreset") != preset or header.get("parentSession") or header.get("origin"):
+            return
+        if header.get("isSeeded") or header.get("delegationDepth", 0) != 0:
+            return
+        wanted = header.get("id")
+        if not isinstance(wanted, str) or not wanted.strip():
+            raise ValueError("missing DSH session ID")
     if header.get("id") != wanted:
         raise ValueError("DSH session ID does not match the selected import")
     if preset is not None and header.get("agentPreset") != preset:
         raise ValueError("DSH agent preset does not match the selected import")
+    private_turn = False
     for line, row in entries:
         role = {"user/message": "user", "assistant/message": "assistant"}.get(row.get("type"))
         if role is None:
@@ -171,6 +183,13 @@ def dsh_rows(handle, source, wanted, preset):
             "desktop-recall-auto", "desktop-recall-public"
         ):
             continue
+        if workspace is not None:
+            if role == "user":
+                private_turn = origin is None or (
+                    isinstance(origin, dict) and origin.get("kind") == "user" and origin.get("principal") is None
+                )
+            if not private_turn:
+                continue
         loc = msg.get("id")
         if loc is not None and loc != "":
             locator = f"id:{loc}"
@@ -252,17 +271,21 @@ def ingest(db, entries):
 
 def import_rows(args):
     if args.cmd == "import-docs":
-        yield from documents.read_documents(args.directory, label(args.source), args.diary, args.event_log)
+        yield from documents.read_documents(
+            args.directory, label(args.source), args.diary, args.event_log, file=getattr(args, "file", None)
+        )
     else:
         with open_log(args.file) as stream:
             if args.cmd == "import-dsh":
-                yield from dsh_rows(stream, args.source, args.session, args.preset)
+                yield from dsh_rows(
+                    stream, args.source, args.session, args.preset, workspace=getattr(args, "workspace", None)
+                )
             else:
                 yield from (row for _, row in records(stream))
 
 
 def import_signature(args):
-    paths = documents.document_paths(args.directory) if args.cmd == "import-docs" else [args.file]
+    paths = [args.file] if hasattr(args, "file") else documents.document_paths(args.directory)
     items = []
     for path in paths:
         stat = path.stat()
@@ -274,28 +297,6 @@ def stable_import(args, signature):
     yield from import_rows(args)
     if import_signature(args) != signature:
         raise ValueError("source changed during import; retrying")
-
-
-def watch_import(db, args):
-    label(args.source)
-    previous = None
-    try:
-        while True:
-            try:
-                signature = import_signature(args)
-                if signature != previous:
-                    stats = ingest(db, stable_import(args, signature))
-                    previous = signature
-                    print(json_text({"synchronized_at": now().isoformat(), **stats}), flush=True)
-            except (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error) as exc:
-                print(f"Sync pending: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
-            time.sleep(3)
-    except KeyboardInterrupt:
-        return
-
-
-def like_pattern(query):
-    return "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
 
 def search(db, query, limit=5, include_attempts=False, model=None, **criteria):
@@ -336,21 +337,9 @@ def search(db, query, limit=5, include_attempts=False, model=None, **criteria):
                     hit["suggested_mood"]=meta.get("mood_candidates",[])
             result.append(hit)
         return result
-    lexical = []
-    if len(query) >= 3:
-        phrase = '"' + query.replace('"', '""') + '"'
-        lexical = db.execute(
-            "SELECT m.id FROM message_fts JOIN messages m ON m.id=message_fts.rowid "
-            "LEFT JOIN cards cd ON cd.message_id=m.id WHERE message_fts MATCH ?" + allowed + " ORDER BY rank,m.id LIMIT 80",
-            (phrase,*params),
-        ).fetchall()
-    if not lexical:
-        lexical = db.execute(
-            "SELECT m.id FROM messages m LEFT JOIN cards cd ON cd.message_id=m.id "
-            "WHERE m.body LIKE ? ESCAPE '\\'" + allowed + " ORDER BY m.id DESC LIMIT 80",
-            (like_pattern(query),*params),
-        ).fetchall()
-    scores = {row[0]: 1 / (60 + rank) for rank, row in enumerate(lexical, 1)}
+    join = " LEFT JOIN cards cd ON cd.message_id=m.id" if extra else ""
+    ids = lexical_channel(db, query, join, allowed, params, scope_limited=bool(allowed))
+    scores = {ident: 1 / (60 + rank) for rank, ident in enumerate(ids, 1)}
     snippets = {}
     if model is not None:
         from vectors import semantic
@@ -359,11 +348,17 @@ def search(db, query, limit=5, include_attempts=False, model=None, **criteria):
             snippets[ident] = (similarity, snippet)
     results = []
     current_time = now()
-    for ident, score in scores.items():
-        row = dict(db.execute(
-            "SELECT m.*, p.pinned,p.importance,p.half_life_days FROM messages m "
-            "LEFT JOIN memory_policy p ON p.message_id=m.id WHERE m.id=?", (ident,)
-        ).fetchone())
+    if not scores:
+        return []
+    slots = ",".join("?" for _ in scores)
+    rows = db.execute(
+        "SELECT m.*, p.pinned,p.importance,p.half_life_days FROM messages m "
+        f"LEFT JOIN memory_policy p ON p.message_id=m.id WHERE m.id IN ({slots})", tuple(scores)
+    )
+    for record in rows:
+        row = dict(record)
+        ident = row["id"]
+        score = scores[ident]
         when = time_value(row["timestamp"])
         age = max(0, (current_time - when).total_seconds() / 86400) if when else 0
         decay = 1 if row["pinned"] else max(0.1, 2 ** (-age / (row["half_life_days"] or 90)))
@@ -394,12 +389,15 @@ def context(db, ident, radius=2):
     pos = next(i for i, row in enumerate(rows) if row["id"] == ident)
     radius = min(max(int(radius), 0), 5)
     result = []
-    remaining = 10000
+    anchor_size = min(10000, len(rows[pos]["body"]))
+    remaining = 10000 - anchor_size
     for row in rows[max(0, pos - radius):pos + radius + 1]:
         item = dict(row)
-        item["body"] = row["body"][:remaining]
+        budget = anchor_size if row["id"] == ident else remaining
+        item["body"] = row["body"][:budget]
         item["truncated"] = len(item["body"]) < len(row["body"])
-        remaining -= len(item["body"])
+        if row["id"] != ident:
+            remaining -= len(item["body"])
         result.append(item)
     return result
 
@@ -470,12 +468,18 @@ def cli():
             p.add_argument("--session", required=True)
             p.add_argument("--preset")
             p.add_argument("--watch", action="store_true", help="Reimport this selected log when it changes")
+            p.add_argument("--model", type=Path, help="With --watch, fill vector batches in the background")
     p = commands.add_parser("import-docs")
     p.add_argument("directory", type=Path)
     p.add_argument("--source",required=True)
     p.add_argument("--diary",action="store_true")
     p.add_argument("--event-log",action="store_true")
     p.add_argument("--watch", action="store_true", help="Reimport this selected directory when it changes")
+    p.add_argument("--model", type=Path, help="With --watch, fill vector batches in the background")
+    p = commands.add_parser("sync", help="Follow selected private sessions and documents")
+    p.add_argument("config", type=Path)
+    p.add_argument("--model", type=Path)
+    p.add_argument("--once", action="store_true", help="Run one pass and exit")
     p = commands.add_parser("topics")
     p.add_argument("file",type=Path)
     p = commands.add_parser("directory")
@@ -512,15 +516,18 @@ def cli():
     p = commands.add_parser("index")
     p.add_argument("--model", type=Path, required=True)
     args = parser.parse_args()
+    if args.cmd in ("import-docs", "import-dsh") and args.model and not args.watch:
+        parser.error("--model for imports requires --watch")
     if args.cmd == "init":
         args.db.parent.mkdir(parents=True, exist_ok=True)
-    writable = args.cmd in ("upgrade", "index", "rebuild", "policy", "import-jsonl", "import-dsh", "import-docs", "topics")
+    writable = args.cmd in ("sync", "upgrade", "index", "rebuild", "policy", "import-jsonl", "import-dsh", "import-docs", "topics")
     with closing(open_db(args.db,args.actor,writable,args.cmd=="init",
                          legacy_read=args.cmd in ("backup","check"))) as db:
+        if args.cmd == "sync" or getattr(args, "watch", False):
+            from sync_sources import follow
+            follow(db, args)
+            return
         if args.cmd in ("import-jsonl", "import-dsh", "import-docs"):
-            if getattr(args, "watch", False):
-                watch_import(db, args)
-                return
             result = ingest(db, import_rows(args))
         elif args.cmd == "topics":
             result = documents.import_topics(db,args.file)

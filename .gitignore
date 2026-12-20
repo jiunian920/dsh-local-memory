@@ -12,6 +12,10 @@ node_modules/
 *.sqlite-*
 *.sqlite3
 *.sqlite3-*
+*.recent.json
+*.recent.json.*.tmp
+/sync.json
+/desktop-recall.yml
 *.db
 *.db-*
 *.log

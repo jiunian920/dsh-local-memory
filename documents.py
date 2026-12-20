@@ -102,11 +102,13 @@ def document_paths(root):
         yield path
 
 
-def read_documents(root, source, diary=False, event_log=False):
+def read_documents(root, source, diary=False, event_log=False, *, file=None):
     from memory import redact
 
     root = root.resolve(strict=True)
-    for path in document_paths(root):
+    for path in document_paths(root) if file is None else [file]:
+        if path.is_symlink() or not path.resolve(strict=True).is_relative_to(root):
+            raise ValueError("document left the selected directory")
         text = redact(path.read_text(encoding="utf-8-sig"))
         header = HEADER.match(text)
         meta = json.loads(header[1]) if header else {}
